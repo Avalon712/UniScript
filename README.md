@@ -9,7 +9,7 @@
 - **仓库**：[https://github.com/Avalon712/UniScript.git](https://github.com/Avalon712/UniScript.git)
 - **命名空间**：`UniScript`
 
-进入 Play 后调度器自动创建，不需要在场景里放驱动组件。
+进入 Play 后由外部调用 `ScriptSystem.Bootstrap()` 创建调度器，结束时调用 `ScriptSystem.Dispose()`。不需要在场景里放驱动组件。驱动物体被销毁时也会自己 `Dispose`。
 
 ---
 
@@ -211,6 +211,6 @@ public sealed class MetersDrawer : MyCustomPropertyDrawer
 
 ## 注意
 
-- 调度器在进入 Play、场景加载前就建好了。编辑模式里调用 `AddScript` 会失败并打错误日志。
+- 调用 `AddScript` 之前要先 `ScriptSystem.Bootstrap()`。编辑模式里调用 `AddScript` 会失败并打错误日志。
 - `SetActive` 和 `Destroy` 是 `ScriptExtensions` 上的静态方法，不是扩展方法。写成 `go.SetActive` 走的仍是 Unity 自己的实现。
-- 全局只有一个调度器。退出 Play 时它会清掉队列，不会再补调每个脚本的 `OnDestroy`。
+- 全局只有一个调度器。`Dispose` 会清掉队列，不会再补调每个脚本的 `OnDestroy`。驱动物体被销毁时也会走 `Dispose`。
