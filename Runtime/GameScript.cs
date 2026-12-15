@@ -1,0 +1,234 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace UniScript
+{
+    /// <summary>
+    /// 不继承 MonoBehaviour 的脚本。
+    /// 改变所在物体的激活、销毁请调用 <see cref="ScriptExtensions.SetActive" /> 和 <see cref="ScriptExtensions.Destroy" />。
+    /// </summary>
+    public abstract class GameScript : IScriptLoop
+    {
+        private bool _enabled = true;
+
+        /// <summary>
+        /// 高 8 位记录已经调用过的生命周期（初始全 0）。低 8 位记录需要回调的生命周期（初始全 1）。
+        /// </summary>
+        private ushort _mask = byte.MaxValue;
+
+        public GameObject go { get; internal set; }
+        
+        public Transform transform { get; internal set; }
+
+        public bool Enabled
+        {
+            get => _enabled;
+            set
+            {
+                if (_enabled == value || !go || !ScriptSystem.IsCreated)
+                    return;
+                ScriptSystem.SetEnable(this, value);
+                _enabled = value; // 后赋值，脚本系统读到的仍是旧状态
+            }
+        }
+
+        void IScriptLoop.OnCreate()
+        {
+            OnCreate();
+        }
+
+        void IScriptLoop.Tick(EScriptLifeCycle lifecycle)
+        {
+            // OnDestroy 即使标记为不回调，也要清掉宿主引用。拦截的是用户回调，不是清理。
+            bool skipCallback = IsMarkedNoUseScriptLoop(lifecycle);
+            if (skipCallback && lifecycle != EScriptLifeCycle.OnDestroy)
+                return;
+
+            switch (lifecycle)
+            {
+                case EScriptLifeCycle.OnAwake:
+                    OnAwake();
+                    break;
+                case EScriptLifeCycle.OnEnable:
+                    OnEnable();
+                    break;
+                case EScriptLifeCycle.OnStart:
+                    OnStart();
+                    break;
+                case EScriptLifeCycle.OnFixedUpdate:
+                    OnFixedUpdate(ScriptSystem.FixedDeltaTime);
+                    break;
+                case EScriptLifeCycle.OnUpdate:
+                    OnUpdate(ScriptSystem.DeltaTime);
+                    break;
+                case EScriptLifeCycle.OnLateUpdate:
+                    OnLateUpdate(ScriptSystem.DeltaTime);
+                    break;
+                case EScriptLifeCycle.OnDisable:
+                    OnDisable();
+                    break;
+                case EScriptLifeCycle.OnDestroy:
+                {
+                    if (!skipCallback)
+                        OnDestroy();
+                    _mask = byte.MaxValue;
+                    _enabled = true;
+                    go = null;
+                    transform = null;
+                    break;
+                }
+            }
+        }
+
+        void IScriptLoop.NativeTick(UnityNativeTick nativeTick)
+        {
+            switch (nativeTick)
+            {
+                case UnityNativeTick.OnAnimatorMove:
+                    OnAnimatorMove();
+                    break;
+            }
+        }
+
+        internal void MarkInvoked(EScriptLifeCycle lifeCycle)
+        {
+            _mask = (ushort)(_mask | (1 << ((int)lifeCycle + 8)));
+        }
+
+        internal bool HadInvoked(EScriptLifeCycle lifeCycle)
+        {
+            int flag = 1 << ((int)lifeCycle + 8);
+            return (_mask & flag) == flag;
+        }
+
+        /// <summary>
+        /// 标记不使用任何脚本循环（只有在构造函数调用才有效）。
+        /// </summary>
+        protected void MarkNoUseAnyScriptLoop()
+        {
+            _mask = (ushort)(_mask & 0xFF00);
+        }
+
+        /// <summary>
+        /// 标记不使用的脚本循环（只有在构造函数调用才有效）。
+        /// </summary>
+        protected void MarkNoUsingScriptLoop(EScriptLifeCycle lifecycle)
+        {
+            _mask = (ushort)(_mask & ~(1 << (int)lifecycle));
+        }
+
+        /// <summary>
+        /// 判断当前是否已经标记了指定的生命周期函数不加入脚本循环。
+        /// </summary>
+        /// <returns>true 表示标记为不回调。</returns>
+        internal bool IsMarkedNoUseScriptLoop(EScriptLifeCycle lifecycle)
+        {
+            return (_mask & (1 << (int)lifecycle)) == 0;
+        }
+
+        protected virtual void OnAnimatorMove()
+        {
+        }
+
+        /// <summary>
+        /// 对象被创建时立即调用（不受 GameObject 的状态以及脚本的 Enable 影响）。
+        /// </summary>
+        protected virtual void OnCreate()
+        {
+        }
+
+        protected virtual void OnAwake()
+        {
+        }
+
+        protected virtual void OnStart()
+        {
+        }
+
+        protected virtual void OnEnable()
+        {
+        }
+
+        protected virtual void OnFixedUpdate(float fixedTime)
+        {
+        }
+
+        protected virtual void OnUpdate(float deltaTime)
+        {
+        }
+
+        protected virtual void OnLateUpdate(float deltaTime)
+        {
+        }
+
+        protected virtual void OnDisable()
+        {
+        }
+
+        protected virtual void OnDestroy()
+        {
+        }
+
+        protected virtual void OnReceiveMessage(GameScript sender, object message)
+        {
+        }
+
+        /// <summary>
+        /// 广播消息。当前 GameObject 上挂载的其他脚本都能收到。
+        /// </summary>
+        protected void BroadcastMessage(object message)
+        {
+            SendMessage<GameScript>(message);
+        }
+
+        /// <summary>
+        /// 向当前 GameObject 上指定类型的脚本发送消息。
+        /// </summary>
+        protected void SendMessage<TReceiver>(object message) where TReceiver : GameScript
+        {
+            if (!go)
+                return;
+            IReadOnlyList<GameScript> scripts = go.GetScripts();
+            if (scripts == null)
+                return;
+            foreach (GameScript script in scripts)
+                if (script != this && script is TReceiver receiver)
+                    receiver.OnReceiveMessage(this, message);
+        }
+
+        public T AddScript<T>(bool useNativeCallback = false) where T : GameScript, new()
+        {
+            return go.AddScript<T>(useNativeCallback);
+        }
+
+        public T GetScript<T>() where T : GameScript
+        {
+            return go.GetScript<T>();
+        }
+
+        public T GetOrAddScript<T>() where T : GameScript, new()
+        {
+            return go.GetOrAddScript<T>();
+        }
+
+        public IReadOnlyList<GameScript> GetScripts()
+        {
+            return go.GetScripts();
+        }
+
+        public void Destroy(GameScript script)
+        {
+            go.DestroyScript(script);
+        }
+
+        public void Destroy<T>() where T : GameScript
+        {
+            go.DestroyScript<T>();
+        }
+
+        public void DestroyAllScripts()
+        {
+            go.DestroyAllScripts();
+        }
+    }
+}

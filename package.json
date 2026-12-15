@@ -1,0 +1,20 @@
+{
+  "name": "org.avalon712.uniscript",
+  "displayName": "UniScript",
+  "version": "1.0.0",
+  "unity": "2022.3",
+  "description": "脱离MonoBehaviour的脚本系统",
+  "repository": {
+    "url": "https://github.com/Avalon712/UniScript.git",
+    "type": "git"
+  },
+  "author": {
+    "name": "Avalon712",
+    "email": "2947897147@qq.com"
+  },
+  "keywords": [
+    "Script",
+    "MonoBehaviour"
+  ],
+  "license": "MIT"
+}
