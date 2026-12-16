@@ -25,7 +25,7 @@
 
 | 菜单 | 什么时候用 |
 | --- | --- |
-| **Script System** | Play 时列出当前挂了脚本的物体。左栏可切换调用顺序，选中物体后右侧列出它身上脚本的先后 |
+| **Script System** | Play 时列出物体、调用顺序，以及 8 条回调队列里的脚本 |
 | **Script Inspector** | Play 时查看 Hierarchy 里当前选中物体上的脚本 |
 
 `GameScript` 不是组件，不会出现在 Unity 默认 Inspector 里。运行时查看字段用上面两个窗口。

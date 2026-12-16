@@ -92,7 +92,7 @@ namespace UniScript.Editor
             {
                 if (!EditorApplication.isPlaying)
                 {
-                    EditorGUILayout.HelpBox("进入运行模式后，这里显示当前选中 GameObject 上的 GameScript。", MessageType.Info);
+                    EditorGUILayout.HelpBox("Enter Play Mode to inspect GameScripts on the selected GameObject.", MessageType.Info);
                     return;
                 }
 
@@ -115,7 +115,7 @@ namespace UniScript.Editor
                 scroll = EditorGUILayout.BeginScrollView(scroll);
                 if (selected.Length == 0)
                 {
-                    EditorGUILayout.HelpBox("在 Hierarchy 中选中一个场景物体。", MessageType.Info);
+                    EditorGUILayout.HelpBox("Select a scene object in the Hierarchy.", MessageType.Info);
                 }
                 else
                 {
@@ -125,7 +125,7 @@ namespace UniScript.Editor
                             any = true;
 
                     if (!any)
-                        EditorGUILayout.HelpBox("选中的物体上没有 GameScript。", MessageType.Info);
+                        EditorGUILayout.HelpBox("The selected object has no GameScript.", MessageType.Info);
                 }
 
                 EditorGUILayout.EndScrollView();
@@ -822,7 +822,7 @@ namespace UniScript.Editor
         {
             if (type == null || depth > MaxDepth)
             {
-                EditorGUILayout.LabelField(label, "嵌套过深");
+                EditorGUILayout.LabelField(label, "Nested too deeply");
                 return value;
             }
 
@@ -878,11 +878,11 @@ namespace UniScript.Editor
             try
             {
                 if (value == null)
-                    return DrawLabeledNull(new GUIContent("引用"), fieldType, ref changed);
+                    return DrawLabeledNull(new GUIContent("Reference"), fieldType, ref changed);
 
                 if (!shown.IsValueType && !Context.Visited.Add(value))
                 {
-                    EditorGUILayout.LabelField("循环引用");
+                    EditorGUILayout.LabelField("Circular reference");
                     return value;
                 }
 
@@ -922,7 +922,7 @@ namespace UniScript.Editor
             if (trackVisit && !Context.Visited.Add(value))
             {
                 EditorGUI.indentLevel++;
-                EditorGUILayout.LabelField("循环引用");
+                EditorGUILayout.LabelField("Circular reference");
                 EditorGUI.indentLevel--;
                 return value;
             }
@@ -951,7 +951,7 @@ namespace UniScript.Editor
             EditorGUILayout.BeginHorizontal();
             EditorGUILayout.PrefixLabel(label);
             EditorGUILayout.LabelField("None (" + type.Name + ")");
-            bool create = GUI.enabled && Context.ReadOnly == 0 && CanCreate(type) && GUILayout.Button("新建", GUILayout.Width(CreateButtonWidth));
+            bool create = GUI.enabled && Context.ReadOnly == 0 && CanCreate(type) && GUILayout.Button("New", GUILayout.Width(CreateButtonWidth));
             EditorGUILayout.EndHorizontal();
             if (!create)
                 return null;
@@ -1472,7 +1472,7 @@ namespace UniScript.Editor
             {
                 EditorGUILayout.BeginHorizontal();
                 EditorGUILayout.PrefixLabel(label);
-                bool create = GUILayout.Button("新建", GUILayout.Width(CreateButtonWidth));
+                bool create = GUILayout.Button("New", GUILayout.Width(CreateButtonWidth));
                 EditorGUILayout.EndHorizontal();
                 if (!create)
                     return null;
@@ -1496,7 +1496,7 @@ namespace UniScript.Editor
             {
                 EditorGUILayout.BeginHorizontal();
                 EditorGUILayout.PrefixLabel(label);
-                bool create = GUILayout.Button("新建", GUILayout.Width(CreateButtonWidth));
+                bool create = GUILayout.Button("New", GUILayout.Width(CreateButtonWidth));
                 EditorGUILayout.EndHorizontal();
                 if (!create)
                     return null;

@@ -254,6 +254,35 @@ namespace UniScript
             return _scripts;
         }
 
+        internal static int GetInvokeQueueCount(EScriptLifeCycle lifecycle)
+        {
+            LinkedList<GameScript> queue = FindInvokeQueue(lifecycle);
+            return queue == null ? 0 : queue.Count;
+        }
+
+        internal static void CopyInvokeQueue(EScriptLifeCycle lifecycle, List<GameScript> destination)
+        {
+            destination.Clear();
+            LinkedList<GameScript> queue = FindInvokeQueue(lifecycle);
+            if (queue == null)
+                return;
+
+            foreach (GameScript script in queue)
+                destination.Add(script);
+        }
+
+        private static LinkedList<GameScript> FindInvokeQueue(EScriptLifeCycle lifecycle)
+        {
+            if (_lifeCycles == null)
+                return null;
+
+            int index = (int)lifecycle;
+            if ((uint)index >= (uint)_lifeCycles.Length)
+                return null;
+
+            return _lifeCycles[index];
+        }
+
         /// <summary>
         /// 该物体上的脚本。返回的是内部列表，销毁时会被改掉。
         /// </summary>
