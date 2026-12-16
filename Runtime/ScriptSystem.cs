@@ -5,8 +5,7 @@ using Object = UnityEngine.Object;
 namespace UniScript
 {
     /// <summary>
-    /// 全局唯一的脚本调度器。由外部调用 <see cref="Bootstrap" /> 创建，调用 <see cref="Dispose" /> 销毁。
-    /// 创建之后由内部驱动推进生命周期。驱动物体被销毁时会自己 <see cref="Dispose" />。
+    /// 全局唯一的脚本调度器。进入 Play 后自己创建，并由内部驱动推进生命周期。
     /// 改变物体的激活、销毁请调用 <see cref="ScriptExtensions.SetActive" /> 和 <see cref="ScriptExtensions.Destroy" />。
     /// </summary>
     public static class ScriptSystem
@@ -25,10 +24,8 @@ namespace UniScript
 
         internal static float FixedDeltaTime { get; private set; }
 
-        /// <summary>
-        /// 创建调度数据并挂上内部驱动。由外部在进入 Play 后调用。
-        /// </summary>
-        public static void Bootstrap()
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
+        private static void Bootstrap()
         {
             if (!_created)
                 Create();
@@ -87,10 +84,7 @@ namespace UniScript
             DoTick(EScriptLifeCycle.OnDestroy);
         }
 
-        /// <summary>
-        /// 清掉队列和脚本表，并销毁内部驱动。
-        /// </summary>
-        public static void Dispose()
+        private static void Dispose()
         {
             if (!_created)
                 return;
