@@ -86,12 +86,18 @@ namespace UniScript
             transform = null;
         }
 
-        void IScriptLoop.NativeTick(UnityNativeTick nativeTick)
+        void IScriptLoop.NativeTick(UnityNativeTick nativeTick, bool hasFocus)
         {
             switch (nativeTick)
             {
                 case UnityNativeTick.OnAnimatorMove:
                     OnAnimatorMove();
+                    break;
+                case UnityNativeTick.OnApplicationFocus:
+                    OnApplicationFocus(hasFocus);
+                    break;
+                case UnityNativeTick.OnApplicationQuit:
+                    OnApplicationQuit();
                     break;
             }
         }
@@ -133,6 +139,14 @@ namespace UniScript
         }
 
         protected virtual void OnAnimatorMove()
+        {
+        }
+
+        protected virtual void OnApplicationFocus(bool hasFocus)
+        {
+        }
+
+        protected virtual void OnApplicationQuit()
         {
         }
 

@@ -4,7 +4,9 @@ namespace UniScript
 {
     internal enum UnityNativeTick
     {
-        OnAnimatorMove
+        OnAnimatorMove,
+        OnApplicationFocus,
+        OnApplicationQuit
     }
 
 
@@ -16,6 +18,16 @@ namespace UniScript
         private void OnAnimatorMove()
         {
             ScriptSystem.NativeTick(gameObject, UnityNativeTick.OnAnimatorMove);
+        }
+
+        private void OnApplicationFocus(bool hasFocus)
+        {
+            ScriptSystem.NativeTick(gameObject, UnityNativeTick.OnApplicationFocus, hasFocus);
+        }
+
+        private void OnApplicationQuit()
+        {
+            ScriptSystem.NativeTick(gameObject, UnityNativeTick.OnApplicationQuit);
         }
     }
 }

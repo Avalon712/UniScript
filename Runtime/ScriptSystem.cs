@@ -316,7 +316,7 @@ namespace UniScript
             ScriptListPool.Return(list);
         }
 
-        internal static void NativeTick(GameObject go, UnityNativeTick tick)
+        internal static void NativeTick(GameObject go, UnityNativeTick tick, bool hasFocus = false)
         {
             if (!_initialized || !go)
                 return;
@@ -328,7 +328,7 @@ namespace UniScript
                 if (!script.Enabled || script.HadInvoked(EScriptLifeCycle.OnDestroy) || !script.HadInvoked(EScriptLifeCycle.OnAwake) || !script.HadInvoked(EScriptLifeCycle.OnEnable) || !script.HadInvoked(EScriptLifeCycle.OnStart))
                     continue;
 
-                ((IScriptLoop)script).NativeTick(tick);
+                ((IScriptLoop)script).NativeTick(tick, hasFocus);
             }
         }
 

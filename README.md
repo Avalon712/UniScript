@@ -152,15 +152,15 @@ protected void Notify()
 
 ---
 
-## OnAnimatorMove
+## Unity 原生回调
 
-`GameScript` 收不到 Unity 的 `OnAnimatorMove`。需要时在添加时打开桥接：
+`GameScript` 收不到 `OnAnimatorMove`、`OnApplicationFocus`、`OnApplicationQuit`。需要时在添加时打开桥接：
 
 ```csharp
 go.AddScript<Spinner>(useNativeCallback: true);
 ```
 
-然后重写 `OnAnimatorMove()`。桥接组件会挂在物体上，并设置 `HideFlags.HideInInspector`，Inspector 里看不到它。
+然后重写 `OnAnimatorMove()`、`OnApplicationFocus(bool hasFocus)` 或 `OnApplicationQuit()`。桥接组件会挂在物体上，并设置 `HideFlags.HideInInspector`，Inspector 里看不到它。
 
 脚本要已经走过 `OnAwake`、`OnEnable`、`OnStart`，并且 `Enabled` 为真，才会收到这次回调。
 
