@@ -6,16 +6,26 @@ namespace UniScript
 {
     /// <summary>
     /// 全局唯一的脚本调度器。进入 Play 后自己创建，并由内部驱动推进生命周期。
+    /// 回调先按物体登记先后，再按同一物体上脚本的添加先后。<see cref="EScriptLifeCycle.OnDisable" /> 和 <see cref="EScriptLifeCycle.OnDestroy" /> 相反。
     /// 改变物体的激活、销毁请调用 <see cref="ScriptExtensions.SetActive" /> 和 <see cref="ScriptExtensions.Destroy" />。
     /// </summary>
     public static class ScriptSystem
     {
         private const int LifeCycleCount = 8;
-
+        
         private static bool _created;
         private static bool _initialized;
+        private static int _nextHostOrder;
+        private static int _invokeStamp;
         private static LinkedList<GameScript>[] _lifeCycles;
         private static Dictionary<int, List<GameScript>> _scripts;
+        private static Dictionary<int, HostSlot> _hostSlots;
+        private static List<GameScript> _bypassAwake;
+        private static List<GameScript> _bypassEnable;
+        private static List<GameScript> _bypassStart;
+        private static List<GameScript> _bypassDestroy;
+        private static bool _phaseOpen;
+        private static EScriptLifeCycle _phase;
         private static Driver _driver;
 
         internal static bool IsCreated => _created;
@@ -41,6 +51,13 @@ namespace UniScript
             for (int i = 0; i < LifeCycleCount; i++)
                 _lifeCycles[i] = new LinkedList<GameScript>();
             _scripts = new Dictionary<int, List<GameScript>>(64);
+            _hostSlots = new Dictionary<int, HostSlot>(64);
+            _bypassAwake = new List<GameScript>(16);
+            _bypassEnable = new List<GameScript>(16);
+            _bypassStart = new List<GameScript>(16);
+            _bypassDestroy = new List<GameScript>(16);
+            _phaseOpen = false;
+            _nextHostOrder = 0;
             _created = true;
         }
 
@@ -98,6 +115,19 @@ namespace UniScript
                 _scripts.Clear();
                 _scripts = null;
             }
+
+            if (_hostSlots != null)
+            {
+                _hostSlots.Clear();
+                _hostSlots = null;
+            }
+
+            _nextHostOrder = 0;
+            _bypassAwake = null;
+            _bypassEnable = null;
+            _bypassStart = null;
+            _bypassDestroy = null;
+            _phaseOpen = false;
 
             if (_lifeCycles != null)
             {
@@ -173,11 +203,12 @@ namespace UniScript
                 _scripts.Add(instanceID, scripts);
             }
 
+            AssignCallOrder(instanceID, script);
             scripts.Add(script);
             script.go = go;
             script.transform = go.transform;
 
-            EnqueueInvoked(script, EScriptLifeCycle.OnAwake);
+            Schedule(script, EScriptLifeCycle.OnAwake);
 
             if (useNativeCallback)
             {
@@ -254,6 +285,7 @@ namespace UniScript
                     if (scripts.Count <= 0)
                     {
                         _scripts.Remove(instanceID);
+                        _hostSlots.Remove(instanceID);
                         ScriptListPool.Return(scripts);
                     }
                 }
@@ -280,6 +312,7 @@ namespace UniScript
             if (!_scripts.TryGetValue(instanceID, out List<GameScript> list))
                 return;
             _scripts.Remove(instanceID);
+            _hostSlots.Remove(instanceID);
             ScriptListPool.Return(list);
         }
 
@@ -318,38 +351,235 @@ namespace UniScript
             return _lifeCycles[(int)lifecycle];
         }
 
-        private static void EnqueueInvoked(GameScript script, EScriptLifeCycle lifecycle)
+        private static void AssignCallOrder(int instanceID, GameScript script)
         {
-            LinkedList<GameScript> queue = GetInvokeQueue(lifecycle);
-            if (queue.Contains(script))
+            if (!_hostSlots.TryGetValue(instanceID, out HostSlot slot))
+            {
+                slot.Order = _nextHostOrder++;
+                slot.NextScriptOrder = 0;
+            }
+
+            script.hostOrder = slot.Order;
+            script.scriptOrder = slot.NextScriptOrder;
+            slot.NextScriptOrder++;
+            _hostSlots[instanceID] = slot;
+        }
+
+        private static void Schedule(GameScript script, EScriptLifeCycle lifecycle)
+        {
+            if (!script.IsMarkedNoUseScriptLoop(lifecycle))
+            {
+                EnqueueInvoked(script, lifecycle);
                 return;
+            }
+
+            // 标记过的回调不进回调队列。一次性阶段仍在原来的帧推进，只是不调用用户重写。
             switch (lifecycle)
             {
-                // 这些回调负责把脚本推进到下一条队列，不能因为标记位跳过入队。
                 case EScriptLifeCycle.OnAwake:
-                case EScriptLifeCycle.OnEnable:
-                case EScriptLifeCycle.OnStart:
-                    queue.AddLast(script);
-                    break;
-                case EScriptLifeCycle.OnFixedUpdate:
-                case EScriptLifeCycle.OnUpdate:
-                case EScriptLifeCycle.OnLateUpdate:
-                case EScriptLifeCycle.OnDisable:
-                    if (script.IsMarkedNoUseScriptLoop(lifecycle))
+                    if (script.HadInvoked(EScriptLifeCycle.OnAwake) || script.HadInvoked(EScriptLifeCycle.OnDestroy) || !script.go)
                         return;
-                    queue.AddLast(script);
+                    if (_phaseOpen && _phase == EScriptLifeCycle.OnAwake && script.go.activeSelf)
+                    {
+                        CompleteAwake(script);
+                        return;
+                    }
+
+                    Park(_bypassAwake, script, false);
                     break;
-                // OnDestroy 回调可以跳过，但队列里的清理不能跳过。
+                case EScriptLifeCycle.OnEnable:
+                    if (script.HadInvoked(EScriptLifeCycle.OnDestroy) || !script.Enabled)
+                        return;
+                    if (_phaseOpen && _phase == EScriptLifeCycle.OnEnable)
+                    {
+                        CompleteEnable(script);
+                        return;
+                    }
+
+                    Park(_bypassEnable, script, false);
+                    break;
+                case EScriptLifeCycle.OnStart:
+                    if (script.HadInvoked(EScriptLifeCycle.OnStart) || script.HadInvoked(EScriptLifeCycle.OnDestroy) || !script.Enabled)
+                        return;
+                    if (_phaseOpen && _phase == EScriptLifeCycle.OnStart)
+                    {
+                        CompleteStart(script);
+                        return;
+                    }
+
+                    Park(_bypassStart, script, false);
+                    break;
+                case EScriptLifeCycle.OnDisable:
+                    script.MarkInvoked(EScriptLifeCycle.OnDisable);
+                    break;
                 case EScriptLifeCycle.OnDestroy:
-                    queue.AddLast(script);
+                    Park(_bypassDestroy, script, true);
                     break;
+            }
+        }
+
+        private static void CompleteAwake(GameScript script)
+        {
+            if (script.HadInvoked(EScriptLifeCycle.OnAwake) || script.HadInvoked(EScriptLifeCycle.OnDestroy))
+                return;
+            script.MarkInvoked(EScriptLifeCycle.OnAwake);
+            Schedule(script, EScriptLifeCycle.OnEnable);
+        }
+
+        private static void CompleteEnable(GameScript script)
+        {
+            if (script.HadInvoked(EScriptLifeCycle.OnDestroy) || !script.Enabled)
+                return;
+            script.MarkInvoked(EScriptLifeCycle.OnEnable);
+            if (script.HadInvoked(EScriptLifeCycle.OnStart))
+            {
+                Schedule(script, EScriptLifeCycle.OnFixedUpdate);
+                Schedule(script, EScriptLifeCycle.OnUpdate);
+                Schedule(script, EScriptLifeCycle.OnLateUpdate);
+            }
+            else
+            {
+                Schedule(script, EScriptLifeCycle.OnStart);
+            }
+        }
+
+        private static void CompleteStart(GameScript script)
+        {
+            if (script.HadInvoked(EScriptLifeCycle.OnStart) || script.HadInvoked(EScriptLifeCycle.OnDestroy) || !script.Enabled)
+                return;
+            script.MarkInvoked(EScriptLifeCycle.OnStart);
+            Schedule(script, EScriptLifeCycle.OnFixedUpdate);
+            Schedule(script, EScriptLifeCycle.OnUpdate);
+            Schedule(script, EScriptLifeCycle.OnLateUpdate);
+        }
+
+        private static void EnqueueInvoked(GameScript script, EScriptLifeCycle lifecycle)
+        {
+            // 先按物体登记先后，再按同一物体上的添加先后。拆卸回调整段反过来，先添加的后调用。
+            LinkedList<GameScript> queue = GetInvokeQueue(lifecycle);
+            bool reverse = lifecycle == EScriptLifeCycle.OnDisable || lifecycle == EScriptLifeCycle.OnDestroy;
+            LinkedListNode<GameScript> node = queue.First;
+            while (node != null)
+            {
+                if (node.Value == script)
+                    return;
+                int order = CompareOrder(script, node.Value);
+                if (reverse)
+                    order = -order;
+                if (order < 0)
+                {
+                    queue.AddBefore(node, script);
+                    return;
+                }
+
+                node = node.Next;
+            }
+
+            queue.AddLast(script);
+        }
+
+        private static int CompareOrder(GameScript a, GameScript b)
+        {
+            int order = a.hostOrder.CompareTo(b.hostOrder);
+            if (order == 0)
+                order = a.scriptOrder.CompareTo(b.scriptOrder);
+            return order;
+        }
+
+        private static List<GameScript> BypassList(EScriptLifeCycle lifecycle)
+        {
+            switch (lifecycle)
+            {
+                case EScriptLifeCycle.OnAwake:
+                    return _bypassAwake;
+                case EScriptLifeCycle.OnEnable:
+                    return _bypassEnable;
+                case EScriptLifeCycle.OnStart:
+                    return _bypassStart;
+                case EScriptLifeCycle.OnDestroy:
+                    return _bypassDestroy;
+                default:
+                    return null;
+            }
+        }
+
+        private static void Park(List<GameScript> list, GameScript script, bool reverse)
+        {
+            for (int i = 0; i < list.Count; i++)
+            {
+                if (list[i] == script)
+                    return;
+                int order = CompareOrder(script, list[i]);
+                if (reverse)
+                    order = -order;
+                if (order < 0)
+                {
+                    list.Insert(i, script);
+                    return;
+                }
+            }
+
+            list.Add(script);
+        }
+
+        private static void BeginPhase(EScriptLifeCycle lifecycle)
+        {
+            _phase = lifecycle;
+            _phaseOpen = true;
+            if (lifecycle != EScriptLifeCycle.OnDestroy)
+                DrainBypass(lifecycle);
+        }
+
+        private static void EndPhase()
+        {
+            _phaseOpen = false;
+        }
+
+        private static void DrainBypass(EScriptLifeCycle lifecycle)
+        {
+            List<GameScript> list = BypassList(lifecycle);
+            if (list == null)
+                return;
+
+            if (lifecycle == EScriptLifeCycle.OnAwake)
+            {
+                for (int i = 0; i < list.Count;)
+                {
+                    GameScript script = list[i];
+                    if (!script.go || script.HadInvoked(EScriptLifeCycle.OnDestroy))
+                    {
+                        list.RemoveAt(i);
+                        continue;
+                    }
+
+                    if (!script.go.activeSelf)
+                    {
+                        i++;
+                        continue;
+                    }
+
+                    list.RemoveAt(i);
+                    CompleteAwake(script);
+                }
+
+                return;
+            }
+
+            while (list.Count > 0)
+            {
+                GameScript script = list[0];
+                list.RemoveAt(0);
+                if (lifecycle == EScriptLifeCycle.OnEnable)
+                    CompleteEnable(script);
+                else if (lifecycle == EScriptLifeCycle.OnStart)
+                    CompleteStart(script);
             }
         }
 
         private static void DequeueInvoked(GameScript script, EScriptLifeCycle lifecycle)
         {
-            LinkedList<GameScript> queue = GetInvokeQueue(lifecycle);
-            queue.Remove(script);
+            GetInvokeQueue(lifecycle).Remove(script);
+            BypassList(lifecycle)?.Remove(script);
         }
 
         private static void DoSetEnabled(GameScript script, bool enabled)
@@ -358,7 +588,7 @@ namespace UniScript
             {
                 DequeueInvoked(script, EScriptLifeCycle.OnDisable);
                 if (script.HadInvoked(EScriptLifeCycle.OnAwake))
-                    EnqueueInvoked(script, EScriptLifeCycle.OnEnable);
+                    Schedule(script, EScriptLifeCycle.OnEnable);
             }
             else
             {
@@ -368,7 +598,7 @@ namespace UniScript
                 DequeueInvoked(script, EScriptLifeCycle.OnUpdate);
                 DequeueInvoked(script, EScriptLifeCycle.OnLateUpdate);
                 if (script.HadInvoked(EScriptLifeCycle.OnEnable) && script.Enabled)
-                    EnqueueInvoked(script, EScriptLifeCycle.OnDisable);
+                    Schedule(script, EScriptLifeCycle.OnDisable);
             }
         }
 
@@ -380,7 +610,7 @@ namespace UniScript
                 DequeueInvoked(script, EScriptLifeCycle.OnEnable);
             // 必须 OnAwake 过才执行 OnDestroy。
             if (script.HadInvoked(EScriptLifeCycle.OnAwake))
-                EnqueueInvoked(script, EScriptLifeCycle.OnDestroy);
+                Schedule(script, EScriptLifeCycle.OnDestroy);
             else
                 DequeueInvoked(script, EScriptLifeCycle.OnAwake);
         }
@@ -388,6 +618,11 @@ namespace UniScript
         private static void DoTick(EScriptLifeCycle lifecycle)
         {
             LinkedList<GameScript> queue = GetInvokeQueue(lifecycle);
+            _invokeStamp++;
+            if (_invokeStamp == 0)
+                _invokeStamp = 1;
+
+            BeginPhase(lifecycle);
             LinkedListNode<GameScript> current = queue.First;
             switch (lifecycle)
             {
@@ -395,27 +630,27 @@ namespace UniScript
                 {
                     while (current != null)
                     {
-                        LinkedListNode<GameScript> next = current.Next;
-                        IScriptLoop script = current.Value;
+                        GameScript script = current.Value;
+                        script.invokeStamp = _invokeStamp;
+                        LinkedListNode<GameScript> savedNext = current.Next;
+                        int countBefore = queue.Count;
                         // 宿主已被销毁时移出等待队列，避免 activeSelf 把整条生命周期打断。
-                        if (!current.Value.go)
+                        if (!script.go)
                         {
                             queue.Remove(current);
-                            current = next;
-                            continue;
                         }
-
                         // 只看物体自身的 activeSelf，不看父节点。OnAwake 队列同时充当等待初始化队列。
-                        if (current.Value.go.activeSelf)
+                        else if (script.go.activeSelf)
                         {
-                            current.Value.MarkInvoked(EScriptLifeCycle.OnAwake);
-                            script.Tick(lifecycle);
-                            queue.Remove(current);
-                            if (!current.Value.HadInvoked(EScriptLifeCycle.OnDestroy))
-                                EnqueueInvoked(current.Value, EScriptLifeCycle.OnEnable);
+                            script.MarkInvoked(EScriptLifeCycle.OnAwake);
+                            ((IScriptLoop)script).Tick(lifecycle);
+                            if (current.List != null)
+                                queue.Remove(current);
+                            if (!script.HadInvoked(EScriptLifeCycle.OnDestroy))
+                                Schedule(script, EScriptLifeCycle.OnEnable);
                         }
 
-                        current = next;
+                        current = Advance(queue, current, savedNext, countBefore);
                     }
 
                     break;
@@ -424,30 +659,33 @@ namespace UniScript
                 {
                     while (current != null)
                     {
-                        LinkedListNode<GameScript> next = current.Next;
-                        IScriptLoop script = current.Value;
-                        if (current.Value.Enabled)
+                        GameScript script = current.Value;
+                        script.invokeStamp = _invokeStamp;
+                        LinkedListNode<GameScript> savedNext = current.Next;
+                        int countBefore = queue.Count;
+                        if (script.Enabled)
                         {
-                            current.Value.MarkInvoked(EScriptLifeCycle.OnEnable);
-                            script.Tick(lifecycle);
-                            queue.Remove(current);
+                            script.MarkInvoked(EScriptLifeCycle.OnEnable);
+                            ((IScriptLoop)script).Tick(lifecycle);
+                            if (current.List != null)
+                                queue.Remove(current);
 
-                            if (current.Value.Enabled && !current.Value.HadInvoked(EScriptLifeCycle.OnDestroy))
+                            if (script.Enabled && !script.HadInvoked(EScriptLifeCycle.OnDestroy))
                             {
-                                if (current.Value.HadInvoked(EScriptLifeCycle.OnStart))
+                                if (script.HadInvoked(EScriptLifeCycle.OnStart))
                                 {
-                                    EnqueueInvoked(current.Value, EScriptLifeCycle.OnFixedUpdate);
-                                    EnqueueInvoked(current.Value, EScriptLifeCycle.OnUpdate);
-                                    EnqueueInvoked(current.Value, EScriptLifeCycle.OnLateUpdate);
+                                    Schedule(script, EScriptLifeCycle.OnFixedUpdate);
+                                    Schedule(script, EScriptLifeCycle.OnUpdate);
+                                    Schedule(script, EScriptLifeCycle.OnLateUpdate);
                                 }
                                 else
                                 {
-                                    EnqueueInvoked(current.Value, EScriptLifeCycle.OnStart);
+                                    Schedule(script, EScriptLifeCycle.OnStart);
                                 }
                             }
                         }
 
-                        current = next;
+                        current = Advance(queue, current, savedNext, countBefore);
                     }
 
                     break;
@@ -456,22 +694,25 @@ namespace UniScript
                 {
                     while (current != null)
                     {
-                        LinkedListNode<GameScript> next = current.Next;
-                        IScriptLoop script = current.Value;
-                        if (current.Value.Enabled)
+                        GameScript script = current.Value;
+                        script.invokeStamp = _invokeStamp;
+                        LinkedListNode<GameScript> savedNext = current.Next;
+                        int countBefore = queue.Count;
+                        if (script.Enabled)
                         {
-                            current.Value.MarkInvoked(EScriptLifeCycle.OnStart);
-                            script.Tick(lifecycle);
-                            queue.Remove(current);
-                            if (current.Value.Enabled && !current.Value.HadInvoked(EScriptLifeCycle.OnDestroy))
+                            script.MarkInvoked(EScriptLifeCycle.OnStart);
+                            ((IScriptLoop)script).Tick(lifecycle);
+                            if (current.List != null)
+                                queue.Remove(current);
+                            if (script.Enabled && !script.HadInvoked(EScriptLifeCycle.OnDestroy))
                             {
-                                EnqueueInvoked(current.Value, EScriptLifeCycle.OnFixedUpdate);
-                                EnqueueInvoked(current.Value, EScriptLifeCycle.OnUpdate);
-                                EnqueueInvoked(current.Value, EScriptLifeCycle.OnLateUpdate);
+                                Schedule(script, EScriptLifeCycle.OnFixedUpdate);
+                                Schedule(script, EScriptLifeCycle.OnUpdate);
+                                Schedule(script, EScriptLifeCycle.OnLateUpdate);
                             }
                         }
 
-                        current = next;
+                        current = Advance(queue, current, savedNext, countBefore);
                     }
 
                     break;
@@ -482,11 +723,13 @@ namespace UniScript
                 {
                     while (current != null)
                     {
-                        current.Value.MarkInvoked(lifecycle);
-                        LinkedListNode<GameScript> next = current.Next;
-                        IScriptLoop script = current.Value;
-                        script.Tick(lifecycle);
-                        current = next;
+                        GameScript script = current.Value;
+                        script.invokeStamp = _invokeStamp;
+                        LinkedListNode<GameScript> savedNext = current.Next;
+                        int countBefore = queue.Count;
+                        script.MarkInvoked(lifecycle);
+                        ((IScriptLoop)script).Tick(lifecycle);
+                        current = Advance(queue, current, savedNext, countBefore);
                     }
 
                     break;
@@ -495,31 +738,69 @@ namespace UniScript
                 {
                     while (current != null)
                     {
-                        current.Value.MarkInvoked(EScriptLifeCycle.OnDisable);
-                        LinkedListNode<GameScript> next = current.Next;
-                        IScriptLoop script = current.Value;
-                        script.Tick(lifecycle);
-                        queue.Remove(current);
-                        current = next;
+                        GameScript script = current.Value;
+                        script.invokeStamp = _invokeStamp;
+                        LinkedListNode<GameScript> savedNext = current.Next;
+                        int countBefore = queue.Count;
+                        script.MarkInvoked(EScriptLifeCycle.OnDisable);
+                        ((IScriptLoop)script).Tick(lifecycle);
+                        if (current.List != null)
+                            queue.Remove(current);
+                        current = Advance(queue, current, savedNext, countBefore);
                     }
 
                     break;
                 }
                 case EScriptLifeCycle.OnDestroy:
                 {
-                    while (current != null)
+                    while (current != null || _bypassDestroy.Count > 0)
                     {
-                        current.Value.MarkInvoked(EScriptLifeCycle.OnDestroy);
-                        LinkedListNode<GameScript> next = current.Next;
-                        IScriptLoop script = current.Value;
-                        script.Tick(lifecycle);
-                        queue.Remove(current);
-                        current = next;
+                        // 后创建的先销毁。跳过回调的脚本不在回调队列里，按同一顺序在这里清掉宿主。
+                        if (_bypassDestroy.Count > 0 && (current == null || CompareOrder(_bypassDestroy[0], current.Value) > 0))
+                        {
+                            GameScript skipped = _bypassDestroy[0];
+                            _bypassDestroy.RemoveAt(0);
+                            skipped.FinishDestroy();
+                            continue;
+                        }
+
+                        GameScript script = current.Value;
+                        script.invokeStamp = _invokeStamp;
+                        LinkedListNode<GameScript> savedNext = current.Next;
+                        int countBefore = queue.Count;
+                        _bypassDestroy.Remove(script);
+                        script.MarkInvoked(EScriptLifeCycle.OnDestroy);
+                        ((IScriptLoop)script).Tick(lifecycle);
+                        if (current.List != null)
+                            queue.Remove(current);
+                        current = Advance(queue, current, savedNext, countBefore);
                     }
 
                     break;
                 }
             }
+
+            EndPhase();
+        }
+
+        private static LinkedListNode<GameScript> Advance(LinkedList<GameScript> queue, LinkedListNode<GameScript> current, LinkedListNode<GameScript> savedNext, int countBefore)
+        {
+            bool removedOnlyCurrent = queue.Count == countBefore - 1 && current.List == null && (savedNext == null || savedNext.List != null);
+            if (removedOnlyCurrent)
+                return savedNext;
+
+            bool unchanged = queue.Count == countBefore && current.List != null && (savedNext == null || savedNext.List != null);
+            if (unchanged)
+                return current.Next;
+
+            // 回调里插进来的脚本按顺序补进本轮，已经走过的不再回头。
+            for (LinkedListNode<GameScript> node = queue.First; node != null; node = node.Next)
+            {
+                if (node.Value.invokeStamp != _invokeStamp)
+                    return node;
+            }
+
+            return null;
         }
 
 
@@ -558,6 +839,12 @@ namespace UniScript
             }
         }
 
+
+        private struct HostSlot
+        {
+            public int Order;
+            public int NextScriptOrder;
+        }
 
         private static class ScriptListPool
         {

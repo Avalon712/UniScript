@@ -25,7 +25,7 @@
 
 | 菜单 | 什么时候用 |
 | --- | --- |
-| **Script System** | Play 时列出当前挂了脚本的物体，并在右侧查看、修改脚本 |
+| **Script System** | Play 时列出当前挂了脚本的物体。左栏可切换调用顺序，选中物体后右侧列出它身上脚本的先后 |
 | **Script Inspector** | Play 时查看 Hierarchy 里当前选中物体上的脚本 |
 
 `GameScript` 不是组件，不会出现在 Unity 默认 Inspector 里。运行时查看字段用上面两个窗口。
@@ -110,13 +110,15 @@ DestroyAllScripts();
 
 还没 `OnAwake` 就销毁的脚本，不会收到 `OnDestroy`。
 
+同一帧里，不同物体按第一次 `AddScript` 的先后调用，同一物体上的脚本再按添加先后调用。关掉再打开也会回到这个位置。`OnDisable` 和 `OnDestroy` 相反，先添加的后调用。物体当时没激活时，排在它后面、已经激活的物体不会被堵住。身上的脚本全部移除后再次添加，这个物体会排到最后。
+
 时间用回调参数。`OnUpdate`、`OnLateUpdate` 用的是这一帧 `Update` 里记下的 `Time.deltaTime`，`OnFixedUpdate` 用 `Time.fixedDeltaTime`。
 
 ---
 
 ## 关掉不需要的循环
 
-在构造函数里标记。更新循环就不会入队。
+在构造函数里标记。被标记的生命周期不会进入回调队列。
 
 ```csharp
 public sealed class Once : GameScript
@@ -129,7 +131,7 @@ public sealed class Once : GameScript
 }
 ```
 
-`MarkNoUseAnyScriptLoop()` 关掉全部用户回调。`OnAwake`、`OnEnable`、`OnStart` 仍会用来推进内部队列，只是你的重写不会被调用。
+`MarkNoUseAnyScriptLoop()` 关掉全部用户回调。`OnAwake`、`OnEnable`、`OnStart` 仍按原来的帧推进到下一阶段，只是不会调用你的重写。`OnDestroy` 仍会在销毁帧清掉宿主引用。
 
 ---
 

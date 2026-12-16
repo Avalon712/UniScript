@@ -7,6 +7,7 @@ namespace UniScript.Editor
 {
     /// <summary>
     /// 左栏列出脚本系统里的物体，右栏复用 GameScript Inspector。
+    /// 调用顺序页按登记先后排列物体，选中后在右栏列出该物体上脚本的先后。
     /// 左栏选中时同步选中 Hierarchy 里的同一个物体。
     /// </summary>
     public sealed class ScriptSystemWindow : EditorWindow
@@ -15,9 +16,20 @@ namespace UniScript.Editor
         private const float MinLeftWidth = 180f;
         private const float MinRightWidth = 360f;
 
+        private static readonly GUIContent[] ListPages =
+        {
+            new("物体"),
+            new("调用顺序")
+        };
+
         private readonly List<GameObject> _objects = new();
+        private readonly List<GameObject> _ordered = new();
+        private readonly List<GameScript> _orderedScripts = new();
+        private readonly Dictionary<int, int> _hostOrders = new();
         private GUIStyle _hintStyle;
+        private int _listPage;
         private Vector2 _leftScroll;
+        private Vector2 _orderScroll;
 
         private float _leftWidth = 240f;
         private string _nameFilter = string.Empty;
@@ -73,7 +85,10 @@ namespace UniScript.Editor
             float rightWidth = Mathf.Max(0f, position.width - _leftWidth - SplitterWidth);
             Rect column = new(_leftWidth + SplitterWidth, 0f, rightWidth, position.height);
             GUILayout.BeginArea(column);
-            ScriptSystemInspector.DrawSelection(ref _rightScroll, column.width);
+            if (_listPage == 0)
+                ScriptSystemInspector.DrawSelection(ref _rightScroll, column.width);
+            else
+                DrawCallOrder();
             GUILayout.EndArea();
         }
 
@@ -86,6 +101,9 @@ namespace UniScript.Editor
         private void OnPlayModeStateChanged(PlayModeStateChange state)
         {
             _objects.Clear();
+            _ordered.Clear();
+            _orderedScripts.Clear();
+            _hostOrders.Clear();
             _pendingSelection = null;
             Repaint();
         }
@@ -101,6 +119,8 @@ namespace UniScript.Editor
         private void CollectObjects()
         {
             _objects.Clear();
+            _ordered.Clear();
+            _hostOrders.Clear();
             Dictionary<int, List<GameScript>> scripts = ScriptSystem.GetAllScripts();
             if (scripts == null)
                 return;
@@ -114,6 +134,7 @@ namespace UniScript.Editor
                     continue;
 
                 GameObject go = null;
+                int hostOrder = int.MaxValue;
                 bool scriptMatch = scriptFilter.Length == 0;
                 for (int i = 0; i < list.Count; i++)
                 {
@@ -123,6 +144,8 @@ namespace UniScript.Editor
 
                     if (!go)
                         go = script.go;
+                    if (script.hostOrder < hostOrder)
+                        hostOrder = script.hostOrder;
 
                     if (!scriptMatch && TypeMatches(script.GetType(), scriptFilter))
                         scriptMatch = true;
@@ -134,10 +157,13 @@ namespace UniScript.Editor
                 if (nameFilter.Length > 0 && go.name.IndexOf(nameFilter, StringComparison.OrdinalIgnoreCase) < 0)
                     continue;
 
+                _hostOrders[go.GetInstanceID()] = hostOrder;
                 _objects.Add(go);
+                _ordered.Add(go);
             }
 
             _objects.Sort(CompareName);
+            _ordered.Sort(CompareHost);
         }
 
         private void DrawObjectList()
@@ -148,9 +174,13 @@ namespace UniScript.Editor
             EditorGUILayout.Space(2f);
             _scriptFilter = DrawFilter("搜索脚本类型", _scriptFilter);
             EditorGUILayout.Space(4f);
-            EditorGUILayout.LabelField("GameObjects (" + _objects.Count + ")", EditorStyles.boldLabel);
+            _listPage = GUILayout.Toolbar(_listPage, ListPages, EditorStyles.toolbarButton);
+            EditorGUILayout.Space(4f);
+            List<GameObject> shown = _listPage == 0 ? _objects : _ordered;
+            string title = _listPage == 0 ? "GameObjects (" + shown.Count + ")" : "调用顺序 (" + shown.Count + ")";
+            EditorGUILayout.LabelField(title, EditorStyles.boldLabel);
             _leftScroll = EditorGUILayout.BeginScrollView(_leftScroll);
-            if (_objects.Count == 0)
+            if (shown.Count == 0)
             {
                 string message = _nameFilter.Trim().Length == 0 && _scriptFilter.Trim().Length == 0
                     ? "脚本系统里还没有物体。"
@@ -160,13 +190,13 @@ namespace UniScript.Editor
             else
             {
                 int selectedId = Selection.activeGameObject ? Selection.activeGameObject.GetInstanceID() : 0;
-                for (int i = 0; i < _objects.Count; i++)
+                for (int i = 0; i < shown.Count; i++)
                 {
-                    GameObject go = _objects[i];
+                    GameObject go = shown[i];
                     if (!go)
                         continue;
 
-                    DrawObjectRow(go, go.GetInstanceID() == selectedId);
+                    DrawObjectRow(go, go.GetInstanceID() == selectedId, _listPage == 0 ? 0 : i + 1);
                 }
             }
 
@@ -194,10 +224,82 @@ namespace UniScript.Editor
             return value;
         }
 
-        private void DrawObjectRow(GameObject go, bool selected)
+        private void DrawCallOrder()
+        {
+            _orderScroll = EditorGUILayout.BeginScrollView(_orderScroll);
+            EditorGUILayout.Space(4f);
+            GameObject go = Selection.activeGameObject;
+            if (!go)
+            {
+                EditorGUILayout.HelpBox("选中左栏的物体后，这里列出它身上脚本的调用顺序。", MessageType.Info);
+                EditorGUILayout.EndScrollView();
+                return;
+            }
+
+            CollectOrderedScripts(go);
+            EditorGUILayout.LabelField(go.name, EditorStyles.boldLabel);
+            int objectIndex = _ordered.IndexOf(go);
+            if (objectIndex >= 0)
+                EditorGUILayout.LabelField("物体顺序 " + (objectIndex + 1) + " / " + _ordered.Count, EditorStyles.miniLabel);
+
+            EditorGUILayout.Space(4f);
+            if (_orderedScripts.Count == 0)
+            {
+                EditorGUILayout.HelpBox("这个物体上没有脚本。", MessageType.Info);
+                EditorGUILayout.EndScrollView();
+                return;
+            }
+
+            EditorGUILayout.HelpBox("从上到下是 Awake、Enable、Start 和循环的调用顺序。OnDisable 和 OnDestroy 相反，下面的先调用。", MessageType.None);
+            for (int i = 0; i < _orderedScripts.Count; i++)
+                DrawScriptRow(_orderedScripts[i], i + 1);
+
+            EditorGUILayout.EndScrollView();
+        }
+
+        private void CollectOrderedScripts(GameObject go)
+        {
+            _orderedScripts.Clear();
+            IReadOnlyList<GameScript> scripts = ScriptSystem.GetScripts(go);
+            if (scripts == null)
+                return;
+
+            for (int i = 0; i < scripts.Count; i++)
+            {
+                GameScript script = scripts[i];
+                if (script != null)
+                    _orderedScripts.Add(script);
+            }
+
+            _orderedScripts.Sort(CompareScript);
+        }
+
+        private void DrawScriptRow(GameScript script, int order)
+        {
+            string name = order + "  " + script.GetType().Name;
+            GUIContent icon = EditorGUIUtility.IconContent("cs Script Icon");
+            GUIContent content = new(name, icon.image);
+            Rect row = GUILayoutUtility.GetRect(content, EditorStyles.label, GUILayout.Height(EditorGUIUtility.singleLineHeight));
+            if (Event.current.type != EventType.Repaint)
+                return;
+
+            Rect iconRect = new(row.x + 4f, row.y, 16f, row.height);
+            if (content.image != null)
+                GUI.DrawTexture(iconRect, content.image, ScaleMode.ScaleToFit);
+
+            Rect labelRect = new(iconRect.xMax + 4f, row.y, row.width - iconRect.width - 8f, row.height);
+            Color previous = GUI.contentColor;
+            if (!script.Enabled)
+                GUI.contentColor = new Color(1f, 1f, 1f, 0.45f);
+            GUI.Label(labelRect, name, EditorStyles.label);
+            GUI.contentColor = previous;
+        }
+
+        private void DrawObjectRow(GameObject go, bool selected, int order)
         {
             GUIContent source = EditorGUIUtility.ObjectContent(go, typeof(GameObject));
-            GUIContent content = new(go.name, source.image);
+            string label = order > 0 ? order + "  " + go.name : go.name;
+            GUIContent content = new(label, source.image);
 
             Rect row = GUILayoutUtility.GetRect(content, EditorStyles.label, GUILayout.Height(EditorGUIUtility.singleLineHeight));
             if (Event.current.type == EventType.MouseDown && Event.current.button == 0 && row.Contains(Event.current.mousePosition))
@@ -220,7 +322,7 @@ namespace UniScript.Editor
             Color previous = GUI.contentColor;
             if (!go.activeInHierarchy)
                 GUI.contentColor = new Color(1f, 1f, 1f, 0.45f);
-            GUI.Label(labelRect, go.name, EditorStyles.label);
+            GUI.Label(labelRect, label, EditorStyles.label);
             GUI.contentColor = previous;
         }
 
@@ -258,6 +360,36 @@ namespace UniScript.Editor
                     return true;
 
             return false;
+        }
+
+        private int CompareHost(GameObject left, GameObject right)
+        {
+            if (!left && !right)
+                return 0;
+            if (!left)
+                return 1;
+            if (!right)
+                return -1;
+
+            _hostOrders.TryGetValue(left.GetInstanceID(), out int leftOrder);
+            _hostOrders.TryGetValue(right.GetInstanceID(), out int rightOrder);
+            int order = leftOrder.CompareTo(rightOrder);
+            if (order != 0)
+                return order;
+
+            return CompareName(left, right);
+        }
+
+        private static int CompareScript(GameScript left, GameScript right)
+        {
+            if (left == null && right == null)
+                return 0;
+            if (left == null)
+                return 1;
+            if (right == null)
+                return -1;
+
+            return left.scriptOrder.CompareTo(right.scriptOrder);
         }
 
         private static int CompareName(GameObject left, GameObject right)

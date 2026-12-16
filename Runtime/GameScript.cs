@@ -16,8 +16,17 @@ namespace UniScript
         /// </summary>
         private ushort _mask = byte.MaxValue;
 
+        /// <summary>物体第一次挂上脚本时的先后。同一物体上的脚本相同。</summary>
+        internal int hostOrder;
+
+        /// <summary>同一物体上脚本的添加先后。</summary>
+        internal int scriptOrder;
+
+        /// <summary>本轮队列遍历的标记。回调里改队列时用来跳过已经走过的节点。</summary>
+        internal int invokeStamp;
+
         public GameObject go { get; internal set; }
-        
+
         public Transform transform { get; internal set; }
 
         public bool Enabled
@@ -39,11 +48,6 @@ namespace UniScript
 
         void IScriptLoop.Tick(EScriptLifeCycle lifecycle)
         {
-            // OnDestroy 即使标记为不回调，也要清掉宿主引用。拦截的是用户回调，不是清理。
-            bool skipCallback = IsMarkedNoUseScriptLoop(lifecycle);
-            if (skipCallback && lifecycle != EScriptLifeCycle.OnDestroy)
-                return;
-
             switch (lifecycle)
             {
                 case EScriptLifeCycle.OnAwake:
@@ -68,16 +72,18 @@ namespace UniScript
                     OnDisable();
                     break;
                 case EScriptLifeCycle.OnDestroy:
-                {
-                    if (!skipCallback)
-                        OnDestroy();
-                    _mask = byte.MaxValue;
-                    _enabled = true;
-                    go = null;
-                    transform = null;
+                    OnDestroy();
+                    FinishDestroy();
                     break;
-                }
             }
+        }
+
+        internal void FinishDestroy()
+        {
+            _mask = byte.MaxValue;
+            _enabled = true;
+            go = null;
+            transform = null;
         }
 
         void IScriptLoop.NativeTick(UnityNativeTick nativeTick)

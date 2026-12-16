@@ -561,7 +561,7 @@ namespace UniScript.Editor
         /// static、const、readonly、NonSerialized、HideInInspector 不显示。
         /// 带自定义绘制特性的字段和属性会显示。
         /// 自动属性如果本身会显示，就不再重复显示它的后备字段。
-        /// GameScript.go、transform 是宿主引用，_mask 是脚本系统元数据，都不进面板。
+        /// GameScript.go、transform 是宿主引用，_mask 和调用顺序是脚本系统元数据，都不进面板。
         /// </summary>
         private static bool ShouldDisplay(FieldInfo field)
         {
@@ -574,8 +574,8 @@ namespace UniScript.Editor
             if (field.IsStatic || field.IsLiteral || field.IsInitOnly)
                 return false;
 
-            // go / transform 是宿主引用；_mask 是 ScriptSystem 的生命周期元数据。
-            if (field.DeclaringType == typeof(GameScript) && field.Name is "go" or "transform" or "_mask" or "Mask" or "__mask__")
+            // go / transform 是宿主引用；_mask 和调用顺序是 ScriptSystem 的元数据。
+            if (field.DeclaringType == typeof(GameScript) && field.Name is "go" or "transform" or "_mask" or "Mask" or "__mask__" or "hostOrder" or "scriptOrder" or "invokeStamp")
                 return false;
 
             if (field.IsDefined(typeof(NonSerializedAttribute), false))
