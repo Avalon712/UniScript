@@ -31,6 +31,7 @@ namespace UniScript.Editor
         private int _visibleFrames = DefaultVisibleFrames;
         private int _recordFrames = ScriptSystemProfiler.DefaultCapacity;
         private int _selectedFrameCount = -1;
+        private int _viewStartFrameCount = -1;
         private bool _followLatest = true;
         private bool _sortByElapsed;
         private Vector2 _detailScroll;
@@ -67,6 +68,7 @@ namespace UniScript.Editor
             {
                 _profiler.Clear();
                 _selectedFrameCount = -1;
+                _viewStartFrameCount = -1;
                 _followLatest = true;
                 _expandedPhases.Clear();
                 TryRegister();
@@ -169,6 +171,7 @@ namespace UniScript.Editor
         {
             _profiler.Clear();
             _selectedFrameCount = -1;
+            _viewStartFrameCount = -1;
             _followLatest = true;
             _expandedPhases.Clear();
             _detailScroll = Vector2.zero;
@@ -266,10 +269,39 @@ namespace UniScript.Editor
                 ScriptSystemFrameSample frame = _profiler.GetFrame(first + offset);
                 _selectedFrameCount = frame.FrameCount;
                 _followLatest = first + offset == _profiler.Count - 1;
+                if (!_followLatest)
+                    _viewStartFrameCount = _profiler.GetFrame(first).FrameCount;
                 _expandedPhases.Clear();
                 Event.current.Use();
                 Repaint();
             }
+
+            if (_profiler.Count > visible)
+            {
+                Rect scroll = GUILayoutUtility.GetRect(10f, 16f, GUILayout.ExpandWidth(true));
+                float next = GUI.HorizontalScrollbar(scroll, first, visible, 0f, _profiler.Count);
+                SetViewStart(Mathf.RoundToInt(next), visible);
+            }
+
+            if (Event.current.type == EventType.ScrollWheel && chart.Contains(Event.current.mousePosition) && _profiler.Count > visible)
+            {
+                int step = Event.current.delta.y > 0f ? 1 : -1;
+                SetViewStart(first + step * Mathf.Max(1, visible / 8), visible);
+                Event.current.Use();
+                Repaint();
+            }
+        }
+
+        private void SetViewStart(int first, int visible)
+        {
+            int maxStart = Mathf.Max(0, _profiler.Count - visible);
+            if (first < 0)
+                first = 0;
+            if (first > maxStart)
+                first = maxStart;
+
+            _followLatest = first >= maxStart;
+            _viewStartFrameCount = _followLatest || _profiler.Count == 0 ? -1 : _profiler.GetFrame(first).FrameCount;
         }
 
         private void GetVisibleRange(out int first, out int visible)
@@ -280,14 +312,18 @@ namespace UniScript.Editor
             if (visible < 1)
                 visible = 1;
 
-            first = _profiler.Count - visible;
-            int selected = SelectedIndex();
-            if (!_followLatest && selected >= 0 && selected < first)
-                first = selected;
+            int maxStart = Mathf.Max(0, _profiler.Count - visible);
+            if (_followLatest || _viewStartFrameCount < 0)
+            {
+                first = maxStart;
+                return;
+            }
+
+            first = _profiler.IndexOf(_viewStartFrameCount);
             if (first < 0)
                 first = 0;
-            if (first + visible > _profiler.Count)
-                first = _profiler.Count - visible;
+            if (first > maxStart)
+                first = maxStart;
         }
 
         private void DrawSelectedFrame()
