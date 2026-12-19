@@ -26,11 +26,18 @@ namespace UniScript
                 go.SetActive(active);
         }
 
-        public static T AddScript<T>(this GameObject go, bool useNativeCallback = false) where T : GameScript, new()
+        public static T AddScript<T>(this GameObject go) where T : GameScript, new()
         {
             if (Reject(go))
                 return null;
-            return ScriptSystem.AddScript<T>(go, useNativeCallback);
+            return ScriptSystem.AddScript<T>(go);
+        }
+
+        public static void AddNativeCallback(this GameObject go, EUnityNativeCallback callback)
+        {
+            if (Reject(go))
+                return;
+            ScriptSystem.AddNativeCallback(go, callback);
         }
 
         public static T GetScript<T>(this GameObject go) where T : GameScript

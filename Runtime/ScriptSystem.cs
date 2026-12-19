@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using UnityEngine;
 using Object = UnityEngine.Object;
@@ -15,6 +16,7 @@ namespace UniScript
         
         private static bool _created;
         private static bool _initialized;
+        private static bool _applicationHooked;
         private static int _nextHostOrder;
         private static int _invokeStamp;
         private static LinkedList<GameScript>[] _lifeCycles;
@@ -59,6 +61,7 @@ namespace UniScript
             _phaseOpen = false;
             _nextHostOrder = 0;
             _created = true;
+            HookApplication();
         }
 
         private static void OnStart()
@@ -106,6 +109,8 @@ namespace UniScript
             if (!_created)
                 return;
 
+            UnhookApplication();
+            ProfilerReset();
             _created = false;
             _initialized = false;
             if (_scripts != null)
@@ -184,7 +189,7 @@ namespace UniScript
                 DoSetEnabled(script, enabled);
         }
 
-        public static T AddScript<T>(GameObject go, bool useNativeCallback = false) where T : GameScript, new()
+        public static T AddScript<T>(GameObject go) where T : GameScript, new()
         {
             if (!_created)
             {
@@ -207,15 +212,9 @@ namespace UniScript
             scripts.Add(script);
             script.go = go;
             script.transform = go.transform;
+            script.IsVaild = true;
 
             Schedule(script, EScriptLifeCycle.OnAwake);
-
-            if (useNativeCallback)
-            {
-                if (!go.TryGetComponent(out UnityNativeCallback callback))
-                    callback = go.AddComponent<UnityNativeCallback>();
-                callback.hideFlags |= HideFlags.HideInInspector;
-            }
 
             ((IScriptLoop)script).OnCreate();
             return script;
@@ -345,20 +344,307 @@ namespace UniScript
             ScriptListPool.Return(list);
         }
 
-        internal static void NativeTick(GameObject go, UnityNativeTick tick, bool hasFocus = false)
+        [System.Diagnostics.Conditional("SCRIPT_ENABLE_PROFILER")]
+        public static void RegisterProfiler(IScriptSystemProfiler profiler)
+        {
+#if SCRIPT_ENABLE_PROFILER
+            ScriptSystemProfilerCollector.Register(profiler);
+#endif
+        }
+
+        [System.Diagnostics.Conditional("SCRIPT_ENABLE_PROFILER")]
+        public static void UnregisterProfiler(IScriptSystemProfiler profiler)
+        {
+#if SCRIPT_ENABLE_PROFILER
+            ScriptSystemProfilerCollector.Unregister(profiler);
+#endif
+        }
+
+        public static void AddNativeCallback(GameObject go, EUnityNativeCallback callback)
+        {
+            if (!_created)
+            {
+                Debug.LogError("UniScript: ScriptSystem 已销毁或尚未完成初始化");
+                return;
+            }
+
+            if (!go || !CanAddNativeCallback(go, callback))
+                return;
+
+            Type componentType = NativeCallbackType(callback);
+            if (go.GetComponent(componentType) != null)
+                return;
+
+            var callbackComponent = (Component)go.AddComponent(componentType);
+            callbackComponent.hideFlags |= HideFlags.HideInInspector;
+        }
+
+        internal static void CopyNativeCallbacks(GameObject go, List<EUnityNativeCallback> destination)
+        {
+            destination.Clear();
+            if (!go)
+                return;
+
+            foreach (EUnityNativeCallback callback in Enum.GetValues(typeof(EUnityNativeCallback)))
+            {
+                if (go.GetComponent(NativeCallbackType(callback)) != null)
+                    destination.Add(callback);
+            }
+        }
+
+        internal static void InvokeAnimatorMove(GameObject go)
+        {
+            InvokeOn(go, EUnityNativeCallback.OnAnimatorMove, 0, null, null);
+        }
+
+        internal static void InvokeAnimatorIK(GameObject go, int layerIndex)
+        {
+            InvokeOn(go, EUnityNativeCallback.OnAnimatorIK, layerIndex, null, null);
+        }
+
+        internal static void InvokeTriggerEnter(GameObject go, Collider other)
+        {
+            InvokeOn(go, EUnityNativeCallback.OnTriggerEnter, 0, other, null);
+        }
+
+        internal static void InvokeTriggerStay(GameObject go, Collider other)
+        {
+            InvokeOn(go, EUnityNativeCallback.OnTriggerStay, 0, other, null);
+        }
+
+        internal static void InvokeTriggerExit(GameObject go, Collider other)
+        {
+            InvokeOn(go, EUnityNativeCallback.OnTriggerExit, 0, other, null);
+        }
+
+        internal static void InvokeCollisionEnter(GameObject go, Collision collision)
+        {
+            InvokeOn(go, EUnityNativeCallback.OnCollisionEnter, 0, null, collision);
+        }
+
+        internal static void InvokeCollisionStay(GameObject go, Collision collision)
+        {
+            InvokeOn(go, EUnityNativeCallback.OnCollisionStay, 0, null, collision);
+        }
+
+        internal static void InvokeCollisionExit(GameObject go, Collision collision)
+        {
+            InvokeOn(go, EUnityNativeCallback.OnCollisionExit, 0, null, collision);
+        }
+
+        private static void HookApplication()
+        {
+            if (_applicationHooked)
+                return;
+
+            Application.focusChanged += HandleApplicationFocus;
+            Application.quitting += HandleApplicationQuit;
+            _applicationHooked = true;
+        }
+
+        private static void UnhookApplication()
+        {
+            if (!_applicationHooked)
+                return;
+
+            Application.focusChanged -= HandleApplicationFocus;
+            Application.quitting -= HandleApplicationQuit;
+            _applicationHooked = false;
+        }
+
+        private static void HandleApplicationFocus(bool hasFocus)
+        {
+            InvokeAllFocus(hasFocus);
+        }
+
+        private static void HandleApplicationQuit()
+        {
+            InvokeAllQuit();
+        }
+
+        private static bool CanAddNativeCallback(GameObject go, EUnityNativeCallback callback)
+        {
+            switch (callback)
+            {
+                case EUnityNativeCallback.OnAnimatorMove:
+                case EUnityNativeCallback.OnAnimatorIK:
+                    if (go.GetComponent<Animator>() != null)
+                        return true;
+                    Debug.LogWarning("UniScript: " + callback + " 需要 Animator 组件，未添加。");
+                    return false;
+                case EUnityNativeCallback.OnTriggerEnter:
+                case EUnityNativeCallback.OnTriggerStay:
+                case EUnityNativeCallback.OnTriggerExit:
+                case EUnityNativeCallback.OnCollisionEnter:
+                case EUnityNativeCallback.OnCollisionStay:
+                case EUnityNativeCallback.OnCollisionExit:
+                    if (go.GetComponent<Collider>() != null)
+                        return true;
+                    Debug.LogWarning("UniScript: " + callback + " 需要 Collider 组件，未添加。");
+                    return false;
+                default:
+                    return false;
+            }
+        }
+
+        private static Type NativeCallbackType(EUnityNativeCallback callback)
+        {
+            switch (callback)
+            {
+                case EUnityNativeCallback.OnAnimatorMove:
+                    return typeof(AnimatorMoveCallback);
+                case EUnityNativeCallback.OnAnimatorIK:
+                    return typeof(AnimatorIKCallback);
+                case EUnityNativeCallback.OnTriggerEnter:
+                    return typeof(TriggerEnterCallback);
+                case EUnityNativeCallback.OnTriggerStay:
+                    return typeof(TriggerStayCallback);
+                case EUnityNativeCallback.OnTriggerExit:
+                    return typeof(TriggerExitCallback);
+                case EUnityNativeCallback.OnCollisionEnter:
+                    return typeof(CollisionEnterCallback);
+                case EUnityNativeCallback.OnCollisionStay:
+                    return typeof(CollisionStayCallback);
+                case EUnityNativeCallback.OnCollisionExit:
+                    return typeof(CollisionExitCallback);
+                default:
+                    return null;
+            }
+        }
+
+        private static bool IsNativeReady(GameScript script)
+        {
+            return script != null && script.IsVaild && script.Enabled && script.HadInvoked(EScriptLifeCycle.OnAwake) && script.HadInvoked(EScriptLifeCycle.OnEnable) && script.HadInvoked(EScriptLifeCycle.OnStart);
+        }
+
+        private static void InvokeOn(GameObject go, EUnityNativeCallback callback, int layerIndex, Collider other, Collision collision)
         {
             if (!_initialized || !go)
                 return;
+
             IReadOnlyList<GameScript> scripts = GetScripts(go);
-            if (scripts == null)
+            if (scripts == null || scripts.Count == 0)
                 return;
-            foreach (GameScript script in scripts)
+
+            List<GameScript> snapshot = ScriptListPool.Rent();
+            for (int i = 0; i < scripts.Count; i++)
+                snapshot.Add(scripts[i]);
+
+            ProfilerBeginPhase(NativePhaseName(callback));
+            for (int i = 0; i < snapshot.Count; i++)
             {
-                if (!script.Enabled || script.HadInvoked(EScriptLifeCycle.OnDestroy) || !script.HadInvoked(EScriptLifeCycle.OnAwake) || !script.HadInvoked(EScriptLifeCycle.OnEnable) || !script.HadInvoked(EScriptLifeCycle.OnStart))
+                GameScript script = snapshot[i];
+                if (!IsNativeReady(script))
                     continue;
 
-                ((IScriptLoop)script).NativeTick(tick, hasFocus);
+                ProfilerBeginScript(script);
+                InvokeNative(script, callback, layerIndex, other, collision);
+                ProfilerEndScript();
             }
+
+            ProfilerEndPhase();
+            ScriptListPool.Return(snapshot);
+        }
+
+        private static void InvokeNative(GameScript script, EUnityNativeCallback callback, int layerIndex, Collider other, Collision collision)
+        {
+            switch (callback)
+            {
+                case EUnityNativeCallback.OnAnimatorMove:
+                    script.OnAnimatorMove();
+                    break;
+                case EUnityNativeCallback.OnAnimatorIK:
+                    script.OnAnimatorIK(layerIndex);
+                    break;
+                case EUnityNativeCallback.OnTriggerEnter:
+                    script.OnTriggerEnter(other);
+                    break;
+                case EUnityNativeCallback.OnTriggerStay:
+                    script.OnTriggerStay(other);
+                    break;
+                case EUnityNativeCallback.OnTriggerExit:
+                    script.OnTriggerExit(other);
+                    break;
+                case EUnityNativeCallback.OnCollisionEnter:
+                    script.OnCollisionEnter(collision);
+                    break;
+                case EUnityNativeCallback.OnCollisionStay:
+                    script.OnCollisionStay(collision);
+                    break;
+                case EUnityNativeCallback.OnCollisionExit:
+                    script.OnCollisionExit(collision);
+                    break;
+            }
+        }
+
+        private static string NativePhaseName(EUnityNativeCallback callback)
+        {
+            switch (callback)
+            {
+                case EUnityNativeCallback.OnAnimatorMove:
+                    return "OnAnimatorMove";
+                case EUnityNativeCallback.OnAnimatorIK:
+                    return "OnAnimatorIK";
+                case EUnityNativeCallback.OnTriggerEnter:
+                    return "OnTriggerEnter";
+                case EUnityNativeCallback.OnTriggerStay:
+                    return "OnTriggerStay";
+                case EUnityNativeCallback.OnTriggerExit:
+                    return "OnTriggerExit";
+                case EUnityNativeCallback.OnCollisionEnter:
+                    return "OnCollisionEnter";
+                case EUnityNativeCallback.OnCollisionStay:
+                    return "OnCollisionStay";
+                case EUnityNativeCallback.OnCollisionExit:
+                    return "OnCollisionExit";
+                default:
+                    return callback.ToString();
+            }
+        }
+
+        private static void InvokeAllFocus(bool hasFocus)
+        {
+            InvokeAll("OnApplicationFocus", hasFocus, false);
+        }
+
+        private static void InvokeAllQuit()
+        {
+            InvokeAll("OnApplicationQuit", false, true);
+        }
+
+        private static void InvokeAll(string phaseName, bool hasFocus, bool quit)
+        {
+            if (!_initialized || _scripts == null)
+                return;
+
+            List<GameScript> snapshot = ScriptListPool.Rent();
+            foreach (KeyValuePair<int, List<GameScript>> pair in _scripts)
+            {
+                List<GameScript> list = pair.Value;
+                if (list == null)
+                    continue;
+                for (int i = 0; i < list.Count; i++)
+                    snapshot.Add(list[i]);
+            }
+
+            snapshot.Sort(CompareOrder);
+            ProfilerBeginPhase(phaseName);
+            for (int i = 0; i < snapshot.Count; i++)
+            {
+                GameScript script = snapshot[i];
+                if (!IsNativeReady(script))
+                    continue;
+
+                ProfilerBeginScript(script);
+                if (quit)
+                    script.OnApplicationQuit();
+                else
+                    script.OnApplicationFocus(hasFocus);
+                ProfilerEndScript();
+            }
+
+            ProfilerEndPhase();
+            ScriptListPool.Return(snapshot);
         }
 
         private static void InstallDriver()
@@ -633,6 +919,7 @@ namespace UniScript
 
         private static void DoSetDestroyed(GameScript script)
         {
+            script.IsVaild = false;
             script.MarkInvoked(EScriptLifeCycle.OnDestroy);
             DoSetEnabled(script, false);
             if (!script.HadInvoked(EScriptLifeCycle.OnEnable))
@@ -651,6 +938,7 @@ namespace UniScript
             if (_invokeStamp == 0)
                 _invokeStamp = 1;
 
+            ProfilerBeginPhase(LifeCyclePhaseName(lifecycle));
             BeginPhase(lifecycle);
             LinkedListNode<GameScript> current = queue.First;
             switch (lifecycle)
@@ -672,7 +960,7 @@ namespace UniScript
                         else if (script.go.activeSelf)
                         {
                             script.MarkInvoked(EScriptLifeCycle.OnAwake);
-                            ((IScriptLoop)script).Tick(lifecycle);
+                            TickScript(script, lifecycle);
                             if (current.List != null)
                                 queue.Remove(current);
                             if (!script.HadInvoked(EScriptLifeCycle.OnDestroy))
@@ -695,7 +983,7 @@ namespace UniScript
                         if (script.Enabled)
                         {
                             script.MarkInvoked(EScriptLifeCycle.OnEnable);
-                            ((IScriptLoop)script).Tick(lifecycle);
+                            TickScript(script, lifecycle);
                             if (current.List != null)
                                 queue.Remove(current);
 
@@ -730,7 +1018,7 @@ namespace UniScript
                         if (script.Enabled)
                         {
                             script.MarkInvoked(EScriptLifeCycle.OnStart);
-                            ((IScriptLoop)script).Tick(lifecycle);
+                            TickScript(script, lifecycle);
                             if (current.List != null)
                                 queue.Remove(current);
                             if (script.Enabled && !script.HadInvoked(EScriptLifeCycle.OnDestroy))
@@ -757,7 +1045,7 @@ namespace UniScript
                         LinkedListNode<GameScript> savedNext = current.Next;
                         int countBefore = queue.Count;
                         script.MarkInvoked(lifecycle);
-                        ((IScriptLoop)script).Tick(lifecycle);
+                        TickScript(script, lifecycle);
                         current = Advance(queue, current, savedNext, countBefore);
                     }
 
@@ -772,7 +1060,7 @@ namespace UniScript
                         LinkedListNode<GameScript> savedNext = current.Next;
                         int countBefore = queue.Count;
                         script.MarkInvoked(EScriptLifeCycle.OnDisable);
-                        ((IScriptLoop)script).Tick(lifecycle);
+                        TickScript(script, lifecycle);
                         if (current.List != null)
                             queue.Remove(current);
                         current = Advance(queue, current, savedNext, countBefore);
@@ -799,7 +1087,7 @@ namespace UniScript
                         int countBefore = queue.Count;
                         _bypassDestroy.Remove(script);
                         script.MarkInvoked(EScriptLifeCycle.OnDestroy);
-                        ((IScriptLoop)script).Tick(lifecycle);
+                        TickScript(script, lifecycle);
                         if (current.List != null)
                             queue.Remove(current);
                         current = Advance(queue, current, savedNext, countBefore);
@@ -810,6 +1098,87 @@ namespace UniScript
             }
 
             EndPhase();
+            ProfilerEndPhase();
+        }
+
+        private static void TickScript(GameScript script, EScriptLifeCycle lifecycle)
+        {
+            ProfilerBeginScript(script);
+            ((IScriptLoop)script).Tick(lifecycle);
+            ProfilerEndScript();
+        }
+
+        private static string LifeCyclePhaseName(EScriptLifeCycle lifecycle)
+        {
+            switch (lifecycle)
+            {
+                case EScriptLifeCycle.OnAwake:
+                    return "OnAwake";
+                case EScriptLifeCycle.OnEnable:
+                    return "OnEnable";
+                case EScriptLifeCycle.OnStart:
+                    return "OnStart";
+                case EScriptLifeCycle.OnFixedUpdate:
+                    return "OnFixedUpdate";
+                case EScriptLifeCycle.OnUpdate:
+                    return "OnUpdate";
+                case EScriptLifeCycle.OnLateUpdate:
+                    return "OnLateUpdate";
+                case EScriptLifeCycle.OnDisable:
+                    return "OnDisable";
+                case EScriptLifeCycle.OnDestroy:
+                    return "OnDestroy";
+                default:
+                    return lifecycle.ToString();
+            }
+        }
+
+        [System.Diagnostics.Conditional("SCRIPT_ENABLE_PROFILER")]
+        private static void ProfilerBeginPhase(string name)
+        {
+#if SCRIPT_ENABLE_PROFILER
+            ScriptSystemProfilerCollector.BeginPhase(name);
+#endif
+        }
+
+        [System.Diagnostics.Conditional("SCRIPT_ENABLE_PROFILER")]
+        private static void ProfilerEndPhase()
+        {
+#if SCRIPT_ENABLE_PROFILER
+            ScriptSystemProfilerCollector.EndPhase();
+#endif
+        }
+
+        [System.Diagnostics.Conditional("SCRIPT_ENABLE_PROFILER")]
+        private static void ProfilerBeginScript(GameScript script)
+        {
+#if SCRIPT_ENABLE_PROFILER
+            ScriptSystemProfilerCollector.BeginScript(script);
+#endif
+        }
+
+        [System.Diagnostics.Conditional("SCRIPT_ENABLE_PROFILER")]
+        private static void ProfilerEndScript()
+        {
+#if SCRIPT_ENABLE_PROFILER
+            ScriptSystemProfilerCollector.EndScript();
+#endif
+        }
+
+        [System.Diagnostics.Conditional("SCRIPT_ENABLE_PROFILER")]
+        private static void ProfilerEndFrame()
+        {
+#if SCRIPT_ENABLE_PROFILER
+            ScriptSystemProfilerCollector.EndFrame();
+#endif
+        }
+
+        [System.Diagnostics.Conditional("SCRIPT_ENABLE_PROFILER")]
+        private static void ProfilerReset()
+        {
+#if SCRIPT_ENABLE_PROFILER
+            ScriptSystemProfilerCollector.Reset();
+#endif
         }
 
         private static LinkedListNode<GameScript> Advance(LinkedList<GameScript> queue, LinkedListNode<GameScript> current, LinkedListNode<GameScript> savedNext, int countBefore)
@@ -857,6 +1226,7 @@ namespace UniScript
             {
                 // 与 Update 使用同一份 delta，避免本帧后半段 timeScale 变化导致两处时间不一致。
                 OnLateUpdate(_deltaTime);
+                ProfilerEndFrame();
             }
 
             private void OnDestroy()

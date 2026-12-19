@@ -29,12 +29,14 @@ namespace UniScript.Editor
         private readonly List<GameObject> _ordered = new();
         private readonly List<GameScript> _orderedScripts = new();
         private readonly List<GameScript> _queueScripts = new();
+        private readonly List<EUnityNativeCallback> _nativeCallbacks = new();
         private readonly Dictionary<int, int> _hostOrders = new();
         private GUIStyle _hintStyle;
         private int _listPage;
         private int _queueIndex;
         private Vector2 _leftScroll;
         private Vector2 _orderScroll;
+        private Vector2 _nativeScroll;
         private Vector2 _queueScroll;
 
         private float _leftWidth = 240f;
@@ -94,7 +96,7 @@ namespace UniScript.Editor
             if (_listPage == 0)
                 ScriptSystemInspector.DrawSelection(ref _rightScroll, column.width);
             else if (_listPage == 1)
-                DrawCallOrder();
+                DrawCallOrder(column.height);
             else
                 DrawQueue();
             GUILayout.EndArea();
@@ -112,6 +114,7 @@ namespace UniScript.Editor
             _ordered.Clear();
             _orderedScripts.Clear();
             _queueScripts.Clear();
+            _nativeCallbacks.Clear();
             _hostOrders.Clear();
             _pendingSelection = null;
             Repaint();
@@ -307,20 +310,36 @@ namespace UniScript.Editor
             return value;
         }
 
-        private void DrawCallOrder()
+        private void DrawCallOrder(float height)
         {
-            _orderScroll = EditorGUILayout.BeginScrollView(_orderScroll);
-            EditorGUILayout.Space(4f);
             GameObject go = Selection.activeGameObject;
             if (!go)
             {
-                EditorGUILayout.HelpBox("Select an object to list its scripts in call order.", MessageType.Info);
-                EditorGUILayout.EndScrollView();
+                EditorGUILayout.HelpBox("Select an object to list its scripts and native callbacks.", MessageType.Info);
                 return;
             }
 
+            float scriptsHeight = Mathf.Max(120f, height * 0.62f);
+            EditorGUILayout.BeginVertical(GUILayout.Height(scriptsHeight));
+            DrawScriptOrder(go);
+            EditorGUILayout.EndVertical();
+
+            Rect divider = GUILayoutUtility.GetRect(1f, 1f, GUILayout.ExpandWidth(true));
+            if (Event.current.type == EventType.Repaint)
+                EditorGUI.DrawRect(divider, EditorGUIUtility.isProSkin ? new Color(0f, 0f, 0f, 0.9f) : new Color(0.55f, 0.55f, 0.55f, 1f));
+
+            EditorGUILayout.BeginVertical(GUILayout.ExpandHeight(true));
+            DrawNativeCallbacks(go);
+            EditorGUILayout.EndVertical();
+        }
+
+        private void DrawScriptOrder(GameObject go)
+        {
+            _orderScroll = EditorGUILayout.BeginScrollView(_orderScroll);
+            EditorGUILayout.Space(4f);
             CollectOrderedScripts(go);
-            EditorGUILayout.LabelField(go.name, EditorStyles.boldLabel);
+            EditorGUILayout.LabelField("GameScripts", EditorStyles.boldLabel);
+            EditorGUILayout.LabelField(go.name, EditorStyles.miniLabel);
             int objectIndex = _ordered.IndexOf(go);
             if (objectIndex >= 0)
                 EditorGUILayout.LabelField("Object " + (objectIndex + 1) + " / " + _ordered.Count, EditorStyles.miniLabel);
@@ -336,6 +355,26 @@ namespace UniScript.Editor
             EditorGUILayout.HelpBox("Top to bottom is the order for Awake, Enable, Start, and the update loops. OnDisable and OnDestroy run in reverse, so the last entry runs first.", MessageType.None);
             for (int i = 0; i < _orderedScripts.Count; i++)
                 DrawScriptRow(_orderedScripts[i], i + 1);
+
+            EditorGUILayout.EndScrollView();
+        }
+
+        private void DrawNativeCallbacks(GameObject go)
+        {
+            _nativeScroll = EditorGUILayout.BeginScrollView(_nativeScroll);
+            EditorGUILayout.Space(4f);
+            EditorGUILayout.LabelField("Native Callbacks", EditorStyles.boldLabel);
+            ScriptSystem.CopyNativeCallbacks(go, _nativeCallbacks);
+            EditorGUILayout.Space(4f);
+            if (_nativeCallbacks.Count == 0)
+            {
+                EditorGUILayout.HelpBox("This object has no native callbacks.", MessageType.Info);
+                EditorGUILayout.EndScrollView();
+                return;
+            }
+
+            for (int i = 0; i < _nativeCallbacks.Count; i++)
+                EditorGUILayout.LabelField(_nativeCallbacks[i].ToString());
 
             EditorGUILayout.EndScrollView();
         }

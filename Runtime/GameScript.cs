@@ -29,6 +29,17 @@ namespace UniScript
 
         public Transform transform { get; internal set; }
 
+        private bool _isVaild;
+
+        /// <summary>
+        /// 已挂在物体上，物体未被销毁，且尚未执行 Destroy。
+        /// </summary>
+        public bool IsVaild
+        {
+            get => _isVaild && go;
+            internal set => _isVaild = value;
+        }
+
         public bool Enabled
         {
             get => _enabled;
@@ -80,26 +91,11 @@ namespace UniScript
 
         internal void FinishDestroy()
         {
+            IsVaild = false;
             _mask = byte.MaxValue;
             _enabled = true;
             go = null;
             transform = null;
-        }
-
-        void IScriptLoop.NativeTick(UnityNativeTick nativeTick, bool hasFocus)
-        {
-            switch (nativeTick)
-            {
-                case UnityNativeTick.OnAnimatorMove:
-                    OnAnimatorMove();
-                    break;
-                case UnityNativeTick.OnApplicationFocus:
-                    OnApplicationFocus(hasFocus);
-                    break;
-                case UnityNativeTick.OnApplicationQuit:
-                    OnApplicationQuit();
-                    break;
-            }
         }
 
         internal void MarkInvoked(EScriptLifeCycle lifeCycle)
@@ -138,15 +134,43 @@ namespace UniScript
             return (_mask & (1 << (int)lifecycle)) == 0;
         }
 
-        protected virtual void OnAnimatorMove()
+        protected internal virtual void OnAnimatorMove()
         {
         }
 
-        protected virtual void OnApplicationFocus(bool hasFocus)
+        protected internal virtual void OnAnimatorIK(int layerIndex)
         {
         }
 
-        protected virtual void OnApplicationQuit()
+        protected internal virtual void OnTriggerEnter(Collider other)
+        {
+        }
+
+        protected internal virtual void OnTriggerStay(Collider other)
+        {
+        }
+
+        protected internal virtual void OnTriggerExit(Collider other)
+        {
+        }
+
+        protected internal virtual void OnCollisionEnter(Collision collision)
+        {
+        }
+
+        protected internal virtual void OnCollisionStay(Collision collision)
+        {
+        }
+
+        protected internal virtual void OnCollisionExit(Collision collision)
+        {
+        }
+
+        protected internal virtual void OnApplicationFocus(bool hasFocus)
+        {
+        }
+
+        protected internal virtual void OnApplicationQuit()
         {
         }
 
@@ -216,9 +240,15 @@ namespace UniScript
                     receiver.OnReceiveMessage(this, message);
         }
 
-        public T AddScript<T>(bool useNativeCallback = false) where T : GameScript, new()
+        public T AddScript<T>() where T : GameScript, new()
         {
-            return go.AddScript<T>(useNativeCallback);
+            return go.AddScript<T>();
+        }
+
+        public void AddNativeCallback(EUnityNativeCallback callback)
+        {
+            if (go)
+                go.AddNativeCallback(callback);
         }
 
         public T GetScript<T>() where T : GameScript

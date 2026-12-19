@@ -8,7 +8,5 @@ namespace UniScript
         void OnCreate();
 
         void Tick(EScriptLifeCycle lifeCycle);
-
-        void NativeTick(UnityNativeTick nativeTick, bool hasFocus);
     }
 }

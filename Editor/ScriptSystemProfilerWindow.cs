@@ -1,0 +1,382 @@
+using System.Collections.Generic;
+using UnityEditor;
+using UnityEngine;
+
+namespace UniScript.Editor
+{
+    /// <summary>
+    /// 查看最近 1000 帧里 ScriptSystem 各阶段、各脚本的耗时和托管分配。
+    /// </summary>
+    public sealed class ScriptSystemProfilerWindow : EditorWindow
+    {
+        private const float DefaultReferenceMs = 8f;
+        private const float ChartHeight = 140f;
+        private const string DefineSymbol = "SCRIPT_ENABLE_PROFILER";
+
+        private static readonly Color ScriptBarBelow = new(0.25f, 0.55f, 0.95f, 1f);
+        private static readonly Color ScriptBarAbove = new(0.95f, 0.72f, 0.15f, 1f);
+        private static readonly Color DeltaBar = new(0.45f, 0.45f, 0.48f, 1f);
+        private static readonly Color MaxColor = new(0.9f, 0.2f, 0.2f, 1f);
+        private static readonly Color MinColor = new(0.25f, 0.75f, 0.3f, 1f);
+        private static readonly Color ReferenceLine = new(1f, 1f, 1f, 0.45f);
+        private static readonly Color SelectedFrame = new(1f, 1f, 1f, 0.18f);
+
+        private readonly ScriptSystemProfiler _profiler = new();
+        private readonly HashSet<int> _expandedPhases = new();
+        private readonly List<ScriptSystemScriptSample> _sortedScripts = new();
+        private float _referenceMs = DefaultReferenceMs;
+        private int _selectedIndex = -1;
+        private bool _followLatest = true;
+        private bool _sortByElapsed;
+        private Vector2 _detailScroll;
+        private bool _registered;
+
+        private void OnEnable()
+        {
+            titleContent = new GUIContent("Script System Profiler");
+            minSize = new Vector2(720f, 420f);
+            EditorApplication.playModeStateChanged += OnPlayModeStateChanged;
+            EditorApplication.update += Repaint;
+            TryRegister();
+        }
+
+        private void OnDisable()
+        {
+            EditorApplication.playModeStateChanged -= OnPlayModeStateChanged;
+            EditorApplication.update -= Repaint;
+            Unregister();
+        }
+
+        private void OnPlayModeStateChanged(PlayModeStateChange state)
+        {
+            if (state == PlayModeStateChange.EnteredPlayMode)
+            {
+                _profiler.Clear();
+                _selectedIndex = -1;
+                _followLatest = true;
+                _expandedPhases.Clear();
+                TryRegister();
+            }
+            else if (state == PlayModeStateChange.ExitingPlayMode)
+            {
+                Unregister();
+                _profiler.Clear();
+                _selectedIndex = -1;
+            }
+
+            Repaint();
+        }
+
+        private void OnGUI()
+        {
+            if (!EditorApplication.isPlaying)
+            {
+                EditorGUILayout.HelpBox("Enter Play Mode to profile ScriptSystem.", MessageType.Info);
+                return;
+            }
+
+            if (!HasProfilerDefine())
+            {
+                EditorGUILayout.HelpBox("Define SCRIPT_ENABLE_PROFILER to collect ScriptSystem timings.", MessageType.Warning);
+                if (GUILayout.Button("Define SCRIPT_ENABLE_PROFILER", GUILayout.Width(240f)))
+                    AddProfilerDefine();
+                return;
+            }
+
+            TryRegister();
+            DrawToolbar();
+            DrawStats();
+            DrawChart();
+            DrawSelectedFrame();
+        }
+
+        [MenuItem("UniScript/Script System Profiler")]
+        private static void Open()
+        {
+            GetWindow<ScriptSystemProfilerWindow>("Script System Profiler");
+        }
+
+        private void DrawToolbar()
+        {
+            EditorGUILayout.BeginHorizontal(EditorStyles.toolbar);
+            GUILayout.Label("Reference", GUILayout.Width(68f));
+            _referenceMs = EditorGUILayout.FloatField(_referenceMs, GUILayout.Width(56f));
+            if (_referenceMs < 0.01f)
+                _referenceMs = 0.01f;
+            GUILayout.Label("ms", GUILayout.Width(24f));
+            GUILayout.FlexibleSpace();
+            _sortByElapsed = GUILayout.Toolbar(_sortByElapsed ? 1 : 0, new[] { "Call Order", "Elapsed Time" }, EditorStyles.toolbarButton, GUILayout.Width(200f)) == 1;
+            EditorGUILayout.EndHorizontal();
+        }
+
+        private void DrawStats()
+        {
+            ScriptSystemFrameSample current = CurrentFrame();
+            double average = 0;
+            double max = 0;
+            double min = 0;
+            if (_profiler.Count > 0)
+            {
+                min = double.MaxValue;
+                for (int i = 0; i < _profiler.Count; i++)
+                {
+                    double elapsed = _profiler.GetFrame(i).ElapsedMs;
+                    average += elapsed;
+                    if (elapsed > max)
+                        max = elapsed;
+                    if (elapsed < min)
+                        min = elapsed;
+                }
+
+                average /= _profiler.Count;
+            }
+
+            EditorGUILayout.BeginHorizontal();
+            DrawStat("Frame", current == null ? "-" : current.ElapsedMs.ToString("0.000") + " ms", FrameColor(current));
+            DrawStat("Delta", current == null ? "-" : (current.DeltaTime * 1000f).ToString("0.000") + " ms", EditorStyles.label.normal.textColor);
+            DrawStat("Share", current == null ? "-" : FormatShare(current), EditorStyles.label.normal.textColor);
+            DrawStat("Average", _profiler.Count == 0 ? "-" : average.ToString("0.000") + " ms", EditorStyles.label.normal.textColor);
+            DrawColoredStat("Max", _profiler.Count == 0 ? "-" : max.ToString("0.000") + " ms", MaxColor);
+            DrawColoredStat("Min", _profiler.Count == 0 ? "-" : min.ToString("0.000") + " ms", MinColor);
+            EditorGUILayout.EndHorizontal();
+            EditorGUILayout.LabelField("Frames " + _profiler.Count + " / " + ScriptSystemProfiler.Capacity, EditorStyles.miniLabel);
+        }
+
+        private void DrawChart()
+        {
+            Rect chart = GUILayoutUtility.GetRect(10f, ChartHeight, GUILayout.ExpandWidth(true));
+            if (Event.current.type == EventType.Repaint)
+                EditorGUI.DrawRect(chart, EditorGUIUtility.isProSkin ? new Color(0.12f, 0.12f, 0.12f, 1f) : new Color(0.82f, 0.82f, 0.82f, 1f));
+
+            if (_profiler.Count == 0)
+                return;
+
+            double peak = _referenceMs;
+            for (int i = 0; i < _profiler.Count; i++)
+            {
+                ScriptSystemFrameSample frame = _profiler.GetFrame(i);
+                if (frame.ElapsedMs > peak)
+                    peak = frame.ElapsedMs;
+                double deltaMs = frame.DeltaTime * 1000.0;
+                if (deltaMs > peak)
+                    peak = deltaMs;
+            }
+
+            float slot = chart.width / _profiler.Count;
+            int selected = SelectedIndex();
+            for (int i = 0; i < _profiler.Count; i++)
+            {
+                ScriptSystemFrameSample frame = _profiler.GetFrame(i);
+                float x = chart.x + i * slot;
+                if (i == selected && Event.current.type == EventType.Repaint)
+                    EditorGUI.DrawRect(new Rect(x, chart.y, Mathf.Max(1f, slot), chart.height), SelectedFrame);
+
+                float gap = Mathf.Max(1f, slot * 0.08f);
+                float barWidth = Mathf.Max(1f, (slot - gap * 3f) * 0.5f);
+                DrawBar(chart, x + gap, barWidth, frame.ElapsedMs, peak, frame.ElapsedMs > _referenceMs ? ScriptBarAbove : ScriptBarBelow);
+                DrawBar(chart, x + gap * 2f + barWidth, barWidth, frame.DeltaTime * 1000.0, peak, DeltaBar);
+            }
+
+            float referenceY = chart.yMax - (float)(_referenceMs / peak) * chart.height;
+            if (Event.current.type == EventType.Repaint)
+                EditorGUI.DrawRect(new Rect(chart.x, referenceY, chart.width, 1f), ReferenceLine);
+
+            if (Event.current.type == EventType.MouseDown && chart.Contains(Event.current.mousePosition))
+            {
+                int index = Mathf.Clamp((int)((Event.current.mousePosition.x - chart.x) / slot), 0, _profiler.Count - 1);
+                _selectedIndex = index;
+                _followLatest = index == _profiler.Count - 1;
+                _expandedPhases.Clear();
+                Event.current.Use();
+                Repaint();
+            }
+        }
+
+        private void DrawSelectedFrame()
+        {
+            ScriptSystemFrameSample frame = CurrentFrame();
+            if (frame == null)
+            {
+                EditorGUILayout.HelpBox("Waiting for the first ScriptSystem frame.", MessageType.Info);
+                return;
+            }
+
+            EditorGUILayout.Space(4f);
+            EditorGUILayout.LabelField("Frame " + frame.FrameCount + "    " + frame.ElapsedMs.ToString("0.000") + " ms    Delta " + (frame.DeltaTime * 1000f).ToString("0.000") + " ms    Share " + FormatShare(frame), EditorStyles.boldLabel);
+
+            _detailScroll = EditorGUILayout.BeginScrollView(_detailScroll);
+            if (frame.Phases.Count == 0)
+            {
+                EditorGUILayout.HelpBox("This frame has no script callbacks.", MessageType.Info);
+                EditorGUILayout.EndScrollView();
+                return;
+            }
+
+            for (int i = 0; i < frame.Phases.Count; i++)
+            {
+                ScriptSystemPhaseSample phase = frame.Phases[i];
+                bool expanded = _expandedPhases.Contains(i);
+                bool next = EditorGUILayout.Foldout(expanded, phase.Name + "    " + phase.ElapsedMs.ToString("0.000") + " ms    " + phase.Scripts.Count + " scripts", true);
+                if (next)
+                    _expandedPhases.Add(i);
+                else
+                    _expandedPhases.Remove(i);
+
+                if (!next)
+                    continue;
+
+                CopyScripts(phase);
+                for (int j = 0; j < _sortedScripts.Count; j++)
+                {
+                    ScriptSystemScriptSample script = _sortedScripts[j];
+                    EditorGUILayout.BeginHorizontal();
+                    GUILayout.Space(16f);
+                    EditorGUILayout.LabelField(script.TypeName + "  (" + script.ObjectName + ")", GUILayout.MinWidth(180f));
+                    EditorGUILayout.LabelField(script.ElapsedMs.ToString("0.000") + " ms", GUILayout.Width(90f));
+                    EditorGUILayout.LabelField(FormatBytes(script.AllocatedBytes), GUILayout.Width(80f));
+                    EditorGUILayout.EndHorizontal();
+                }
+            }
+
+            EditorGUILayout.EndScrollView();
+        }
+
+        private void CopyScripts(ScriptSystemPhaseSample phase)
+        {
+            _sortedScripts.Clear();
+            for (int i = 0; i < phase.Scripts.Count; i++)
+                _sortedScripts.Add(phase.Scripts[i]);
+
+            if (_sortByElapsed)
+                _sortedScripts.Sort(CompareElapsed);
+        }
+
+        private static int CompareElapsed(ScriptSystemScriptSample a, ScriptSystemScriptSample b)
+        {
+            int order = b.ElapsedMs.CompareTo(a.ElapsedMs);
+            if (order != 0)
+                return order;
+            return a.InvokeIndex.CompareTo(b.InvokeIndex);
+        }
+
+        private ScriptSystemFrameSample CurrentFrame()
+        {
+            if (_profiler.Count == 0)
+                return null;
+            return _profiler.GetFrame(SelectedIndex());
+        }
+
+        private int SelectedIndex()
+        {
+            if (_profiler.Count == 0)
+                return -1;
+            if (_followLatest || _selectedIndex < 0 || _selectedIndex >= _profiler.Count)
+                return _profiler.Count - 1;
+            return _selectedIndex;
+        }
+
+        private void TryRegister()
+        {
+            if (_registered || !EditorApplication.isPlaying || !HasProfilerDefine())
+                return;
+
+            ScriptSystem.RegisterProfiler(_profiler);
+            _registered = true;
+        }
+
+        private void Unregister()
+        {
+            if (!_registered)
+                return;
+
+            ScriptSystem.UnregisterProfiler(_profiler);
+            _registered = false;
+        }
+
+        private static bool HasProfilerDefine()
+        {
+#if SCRIPT_ENABLE_PROFILER
+            return true;
+#else
+            return false;
+#endif
+        }
+
+        private static void AddProfilerDefine()
+        {
+            BuildTargetGroup group = EditorUserBuildSettings.selectedBuildTargetGroup;
+            string defines = PlayerSettings.GetScriptingDefineSymbolsForGroup(group);
+            if (ContainsDefine(defines, DefineSymbol))
+                return;
+
+            if (string.IsNullOrEmpty(defines))
+                PlayerSettings.SetScriptingDefineSymbolsForGroup(group, DefineSymbol);
+            else
+                PlayerSettings.SetScriptingDefineSymbolsForGroup(group, defines + ";" + DefineSymbol);
+        }
+
+        private static bool ContainsDefine(string defines, string symbol)
+        {
+            if (string.IsNullOrEmpty(defines))
+                return false;
+
+            string[] parts = defines.Split(';');
+            for (int i = 0; i < parts.Length; i++)
+            {
+                if (parts[i].Trim() == symbol)
+                    return true;
+            }
+
+            return false;
+        }
+
+        private static void DrawBar(Rect chart, float x, float width, double valueMs, double peak, Color color)
+        {
+            if (Event.current.type != EventType.Repaint || peak <= 0)
+                return;
+
+            float height = (float)(valueMs / peak) * chart.height;
+            if (height < 1f && valueMs > 0)
+                height = 1f;
+            EditorGUI.DrawRect(new Rect(x, chart.yMax - height, width, height), color);
+        }
+
+        private static void DrawStat(string label, string value, Color color)
+        {
+            EditorGUILayout.BeginVertical(GUILayout.Width(110f));
+            EditorGUILayout.LabelField(label, EditorStyles.miniLabel);
+            Color previous = GUI.color;
+            GUI.color = color;
+            EditorGUILayout.LabelField(value, EditorStyles.boldLabel);
+            GUI.color = previous;
+            EditorGUILayout.EndVertical();
+        }
+
+        private static void DrawColoredStat(string label, string value, Color color)
+        {
+            DrawStat(label, value, color);
+        }
+
+        private Color FrameColor(ScriptSystemFrameSample frame)
+        {
+            if (frame == null)
+                return EditorStyles.label.normal.textColor;
+            return frame.ElapsedMs > _referenceMs ? ScriptBarAbove : ScriptBarBelow;
+        }
+
+        private static string FormatShare(ScriptSystemFrameSample frame)
+        {
+            if (frame.DeltaTime <= 0f)
+                return "0%";
+            double share = frame.ElapsedMs / (frame.DeltaTime * 1000.0) * 100.0;
+            return share.ToString("0.0") + "%";
+        }
+
+        private static string FormatBytes(long bytes)
+        {
+            if (bytes < 1024)
+                return bytes + " B";
+            return (bytes / 1024.0).ToString("0.00") + " KB";
+        }
+    }
+}
