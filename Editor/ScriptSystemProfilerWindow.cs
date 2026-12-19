@@ -38,6 +38,8 @@ namespace UniScript.Editor
         private GUIContent _playContent;
         private GUIContent _pauseContent;
         private GUIContent _stepContent;
+        private Rect _referenceField;
+        private Rect _recordField;
 
         private void OnEnable()
         {
@@ -95,11 +97,26 @@ namespace UniScript.Editor
                 return;
             }
 
+            ReleaseTextFocus();
             TryRegister();
             DrawToolbar();
             DrawStats();
             DrawChart();
             DrawSelectedFrame();
+        }
+
+        private void ReleaseTextFocus()
+        {
+            Event current = Event.current;
+            if (current.type != EventType.MouseDown || GUIUtility.keyboardControl == 0)
+                return;
+
+            Vector2 mouse = current.mousePosition;
+            if (_referenceField.Contains(mouse) || _recordField.Contains(mouse))
+                return;
+
+            GUIUtility.keyboardControl = 0;
+            EditorGUIUtility.editingTextField = false;
         }
 
         [MenuItem("UniScript/Profiler")]
@@ -112,9 +129,12 @@ namespace UniScript.Editor
         {
             EditorGUILayout.BeginHorizontal(EditorStyles.toolbar);
             GUILayout.Label("Reference", GUILayout.Width(68f));
-            _referenceMs = EditorGUILayout.FloatField(_referenceMs, GUILayout.Width(48f));
-            if (_referenceMs < 0.01f)
-                _referenceMs = 0.01f;
+            GUI.SetNextControlName("UniScriptProfilerReference");
+            float reference = EditorGUILayout.DelayedFloatField(_referenceMs, GUILayout.Width(48f));
+            if (Event.current.type == EventType.Repaint)
+                _referenceField = GUILayoutUtility.GetLastRect();
+            if (!Mathf.Approximately(reference, _referenceMs))
+                _referenceMs = reference < 0.01f ? 0.01f : reference;
             GUILayout.Label("ms", GUILayout.Width(22f));
 
             GUILayout.Label("Visible", GUILayout.Width(46f));
@@ -126,11 +146,13 @@ namespace UniScript.Editor
             _visibleFrames = EditorGUILayout.IntSlider(_visibleFrames, MinVisibleFrames, visibleMax, GUILayout.Width(160f));
 
             GUILayout.Label("Record", GUILayout.Width(46f));
-            int record = EditorGUILayout.IntField(_recordFrames, GUILayout.Width(52f));
+            GUI.SetNextControlName("UniScriptProfilerRecord");
+            int record = EditorGUILayout.DelayedIntField(_recordFrames, GUILayout.Width(52f));
+            if (Event.current.type == EventType.Repaint)
+                _recordField = GUILayoutUtility.GetLastRect();
             if (record != _recordFrames)
             {
-                _recordFrames = record;
-                _profiler.SetCapacity(_recordFrames);
+                _profiler.SetCapacity(record);
                 _recordFrames = _profiler.Capacity;
             }
 
@@ -214,10 +236,7 @@ namespace UniScript.Editor
             double peak = _referenceMs;
             for (int i = 0; i < visible; i++)
             {
-                ScriptSystemFrameSample frame = _profiler.GetFrame(first + i);
-                if (frame.ElapsedMs > peak)
-                    peak = frame.ElapsedMs;
-                double deltaMs = frame.DeltaTime * 1000.0;
+                double deltaMs = _profiler.GetFrame(first + i).DeltaTime * 1000.0;
                 if (deltaMs > peak)
                     peak = deltaMs;
             }
@@ -232,10 +251,9 @@ namespace UniScript.Editor
                 if (frameIndex == selected && Event.current.type == EventType.Repaint)
                     EditorGUI.DrawRect(new Rect(x, chart.y, Mathf.Max(1f, slot), chart.height), SelectedFrame);
 
-                float gap = Mathf.Max(1f, slot * 0.08f);
-                float barWidth = Mathf.Max(1f, (slot - gap * 3f) * 0.5f);
-                DrawBar(chart, x + gap, barWidth, frame.ElapsedMs, peak, frame.ElapsedMs > _referenceMs ? ScriptBarAbove : ScriptBarBelow);
-                DrawBar(chart, x + gap * 2f + barWidth, barWidth, frame.DeltaTime * 1000.0, peak, DeltaBar);
+                float gap = Mathf.Max(1f, slot * 0.12f);
+                float barWidth = Mathf.Max(1f, slot - gap * 2f);
+                DrawBar(chart, x + gap, barWidth, frame.DeltaTime * 1000.0, peak, DeltaBar);
             }
 
             float referenceY = chart.yMax - (float)(_referenceMs / peak) * chart.height;
