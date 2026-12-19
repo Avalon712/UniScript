@@ -174,7 +174,7 @@ go.AddNativeCallback(EUnityNativeCallback.OnTriggerEnter);
 
 ## 性能统计
 
-菜单 **UniScript / Script System Profiler** 只在 Play 时工作。项目需要定义 `SCRIPT_ENABLE_PROFILER`。窗口里如果发现没有这个宏，会提示并提供按钮，把它写进当前 Build Target 的 Player Settings。没有这个宏时，采样和注册不会进入编译结果。
+菜单 **UniScript / Script System Profiler** 只在 Play 时采集。项目需要定义 `SCRIPT_ENABLE_PROFILER`。没有这个宏时，窗口不必进入 Play 也会提示，并提供按钮把它写进当前 Build Target 的 Player Settings。没有这个宏时，采样和注册不会进入编译结果。
 
 窗口只保留最近 1000 帧。每帧记录 `ScriptSystem` 耗时和该帧 `deltaTime`。顶部柱状图并排画出这两项，并显示耗时占 `deltaTime` 的比例。参考时间默认 8ms。选中一帧后，下面按本帧回调顺序列出各阶段，展开后可以看到每个脚本的耗时，以及这次回调在当前线程上的托管分配。
 

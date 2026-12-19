@@ -69,17 +69,17 @@ namespace UniScript.Editor
 
         private void OnGUI()
         {
-            if (!EditorApplication.isPlaying)
-            {
-                EditorGUILayout.HelpBox("Enter Play Mode to profile ScriptSystem.", MessageType.Info);
-                return;
-            }
-
             if (!HasProfilerDefine())
             {
                 EditorGUILayout.HelpBox("Define SCRIPT_ENABLE_PROFILER to collect ScriptSystem timings.", MessageType.Warning);
                 if (GUILayout.Button("Define SCRIPT_ENABLE_PROFILER", GUILayout.Width(240f)))
                     AddProfilerDefine();
+                return;
+            }
+
+            if (!EditorApplication.isPlaying)
+            {
+                EditorGUILayout.HelpBox("Enter Play Mode to profile ScriptSystem.", MessageType.Info);
                 return;
             }
 
