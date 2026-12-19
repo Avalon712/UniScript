@@ -22,6 +22,7 @@ namespace UniScript
         private static LinkedList<GameScript>[] _lifeCycles;
         private static Dictionary<int, List<GameScript>> _scripts;
         private static Dictionary<int, HostSlot> _hostSlots;
+        private static Dictionary<int, int> _hostNativeMasks;
         private static List<GameScript> _bypassAwake;
         private static List<GameScript> _bypassEnable;
         private static List<GameScript> _bypassStart;
@@ -54,6 +55,7 @@ namespace UniScript
                 _lifeCycles[i] = new LinkedList<GameScript>();
             _scripts = new Dictionary<int, List<GameScript>>(64);
             _hostSlots = new Dictionary<int, HostSlot>(64);
+            _hostNativeMasks = new Dictionary<int, int>(16);
             _bypassAwake = new List<GameScript>(16);
             _bypassEnable = new List<GameScript>(16);
             _bypassStart = new List<GameScript>(16);
@@ -125,6 +127,12 @@ namespace UniScript
             {
                 _hostSlots.Clear();
                 _hostSlots = null;
+            }
+
+            if (_hostNativeMasks != null)
+            {
+                _hostNativeMasks.Clear();
+                _hostNativeMasks = null;
             }
 
             _nextHostOrder = 0;
@@ -213,6 +221,8 @@ namespace UniScript
             script.go = go;
             script.transform = go.transform;
             script.IsVaild = true;
+            if (_hostNativeMasks.TryGetValue(instanceID, out int hostMask))
+                script.ApplyHostNativeMask(hostMask);
 
             Schedule(script, EScriptLifeCycle.OnAwake);
 
@@ -314,6 +324,7 @@ namespace UniScript
                     {
                         _scripts.Remove(instanceID);
                         _hostSlots.Remove(instanceID);
+                        _hostNativeMasks.Remove(instanceID);
                         ScriptListPool.Return(scripts);
                     }
                 }
@@ -341,6 +352,7 @@ namespace UniScript
                 return;
             _scripts.Remove(instanceID);
             _hostSlots.Remove(instanceID);
+            _hostNativeMasks.Remove(instanceID);
             ScriptListPool.Return(list);
         }
 
@@ -371,12 +383,37 @@ namespace UniScript
             if (!go || !CanAddNativeCallback(go, callback))
                 return;
 
-            Type componentType = NativeCallbackType(callback);
-            if (go.GetComponent(componentType) != null)
+            EnsureNativeComponent(go, callback);
+
+            int instanceID = go.GetInstanceID();
+            _hostNativeMasks.TryGetValue(instanceID, out int hostMask);
+            hostMask |= 1 << (int)callback;
+            _hostNativeMasks[instanceID] = hostMask;
+
+            if (!_scripts.TryGetValue(instanceID, out List<GameScript> scripts))
                 return;
 
-            var callbackComponent = (Component)go.AddComponent(componentType);
-            callbackComponent.hideFlags |= HideFlags.HideInInspector;
+            for (int i = 0; i < scripts.Count; i++)
+                scripts[i].ApplyHostNativeMask(hostMask);
+        }
+
+        public static void AddNativeCallback(GameScript script, EUnityNativeCallback callback)
+        {
+            if (!_created)
+            {
+                Debug.LogError("UniScript: ScriptSystem 已销毁或尚未完成初始化");
+                return;
+            }
+
+            if (script == null || !script.go || !CanAddNativeCallback(script.go, callback))
+                return;
+
+            int instanceID = script.go.GetInstanceID();
+            if (_hostNativeMasks.ContainsKey(instanceID))
+                return;
+
+            EnsureNativeComponent(script.go, callback);
+            script.AddNativeCallbackBit(callback, false);
         }
 
         internal static void CopyNativeCallbacks(GameObject go, List<EUnityNativeCallback> destination)
@@ -385,11 +422,40 @@ namespace UniScript
             if (!go)
                 return;
 
+            int instanceID = go.GetInstanceID();
+            _hostNativeMasks.TryGetValue(instanceID, out int hostMask);
+            IReadOnlyList<GameScript> scripts = GetScripts(go);
+
             foreach (EUnityNativeCallback callback in Enum.GetValues(typeof(EUnityNativeCallback)))
             {
-                if (go.GetComponent(NativeCallbackType(callback)) != null)
+                int bit = 1 << (int)callback;
+                if ((hostMask & bit) != 0)
+                {
                     destination.Add(callback);
+                    continue;
+                }
+
+                if (scripts == null)
+                    continue;
+
+                for (int i = 0; i < scripts.Count; i++)
+                {
+                    if (!scripts[i].HasNativeCallback(callback))
+                        continue;
+                    destination.Add(callback);
+                    break;
+                }
             }
+        }
+
+        private static void EnsureNativeComponent(GameObject go, EUnityNativeCallback callback)
+        {
+            Type componentType = NativeCallbackType(callback);
+            if (componentType == null || go.GetComponent(componentType) != null)
+                return;
+
+            var callbackComponent = (Component)go.AddComponent(componentType);
+            callbackComponent.hideFlags |= HideFlags.HideInInspector;
         }
 
         internal static void InvokeAnimatorMove(GameObject go)
@@ -482,6 +548,9 @@ namespace UniScript
                         return true;
                     Debug.LogWarning("UniScript: " + callback + " 需要 Collider 组件，未添加。");
                     return false;
+                case EUnityNativeCallback.OnApplicationFocus:
+                case EUnityNativeCallback.OnApplicationQuit:
+                    return true;
                 default:
                     return false;
             }
@@ -534,7 +603,7 @@ namespace UniScript
             for (int i = 0; i < snapshot.Count; i++)
             {
                 GameScript script = snapshot[i];
-                if (!IsNativeReady(script))
+                if (!IsNativeReady(script) || !script.HasNativeCallback(callback))
                     continue;
 
                 ProfilerBeginScript(script);
@@ -597,6 +666,10 @@ namespace UniScript
                     return "OnCollisionStay";
                 case EUnityNativeCallback.OnCollisionExit:
                     return "OnCollisionExit";
+                case EUnityNativeCallback.OnApplicationFocus:
+                    return "OnApplicationFocus";
+                case EUnityNativeCallback.OnApplicationQuit:
+                    return "OnApplicationQuit";
                 default:
                     return callback.ToString();
             }
@@ -632,7 +705,8 @@ namespace UniScript
             for (int i = 0; i < snapshot.Count; i++)
             {
                 GameScript script = snapshot[i];
-                if (!IsNativeReady(script))
+                EUnityNativeCallback callback = quit ? EUnityNativeCallback.OnApplicationQuit : EUnityNativeCallback.OnApplicationFocus;
+                if (!IsNativeReady(script) || !script.HasNativeCallback(callback))
                     continue;
 
                 ProfilerBeginScript(script);

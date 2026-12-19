@@ -575,7 +575,7 @@ namespace UniScript.Editor
                 return false;
 
             // go / transform 是宿主引用；_mask 和调用顺序是 ScriptSystem 的元数据。
-            if (field.DeclaringType == typeof(GameScript) && field.Name is "go" or "transform" or "_mask" or "Mask" or "__mask__" or "hostOrder" or "scriptOrder" or "invokeStamp")
+            if (field.DeclaringType == typeof(GameScript) && field.Name is "go" or "transform" or "_mask" or "Mask" or "__mask__" or "_nativeMask" or "hostOrder" or "scriptOrder" or "invokeStamp")
                 return false;
 
             if (field.IsDefined(typeof(NonSerializedAttribute), false))

@@ -9,6 +9,8 @@ namespace UniScript
         OnTriggerExit,
         OnCollisionEnter,
         OnCollisionStay,
-        OnCollisionExit
+        OnCollisionExit,
+        OnApplicationFocus,
+        OnApplicationQuit
     }
 }

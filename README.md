@@ -155,16 +155,18 @@ protected void Notify()
 
 ## Unity 原生回调
 
-`OnApplicationFocus` 和 `OnApplicationQuit` 由调度器订阅 Unity 的全局事件，进入 Play 后自动转给全部已启动且 `Enabled` 的脚本。重写 `OnApplicationFocus(bool hasFocus)` 或 `OnApplicationQuit()` 即可。
+原生回调要主动 `AddNativeCallback`。加在 `GameObject` 上时，这个物体上的全部 `GameScript` 都能收到。加在某个 `GameScript` 上时，只有这个脚本能收到。只要对物体调用过一次 `AddNativeCallback`，就会覆盖之前加在单个脚本上的记录，之后这个物体上的脚本都按物体上的添加结果接收。
 
-必须依赖物体上组件的回调，要主动添加。已经加过的不会重复挂组件。
+`OnApplicationFocus` 和 `OnApplicationQuit` 仍由调度器订阅 Unity 事件，但只有 `_nativeMask` 里记了对应回调的脚本才会收到。这两个不挂组件。
+
+已经加过的组件不会重复挂。
 
 ```csharp
 go.AddNativeCallback(EUnityNativeCallback.OnAnimatorMove);
-go.AddNativeCallback(EUnityNativeCallback.OnTriggerEnter);
+spinner.AddNativeCallback(EUnityNativeCallback.OnApplicationFocus);
 ```
 
-`OnAnimatorMove`、`OnAnimatorIK` 要求物体上有 `Animator`，触发器和碰撞回调要求有 `Collider`。缺少组件时不会添加，并输出警告。然后重写同名虚方法，例如 `OnAnimatorMove()`、`OnAnimatorIK(int layerIndex)`、`OnTriggerEnter(Collider other)`、`OnCollisionEnter(Collision collision)`。
+`OnAnimatorMove`、`OnAnimatorIK` 要求物体上有 `Animator`，触发器和碰撞回调要求有 `Collider`。缺少组件时不会添加，并输出警告。然后重写同名虚方法，例如 `OnAnimatorMove()`、`OnAnimatorIK(int layerIndex)`、`OnTriggerEnter(Collider other)`、`OnCollisionEnter(Collision collision)`、`OnApplicationFocus(bool hasFocus)`、`OnApplicationQuit()`。
 
 桥接组件设置了 `HideFlags.HideInInspector`，Inspector 里看不到它。Debuger 窗口的 Order 页会列出这个物体上已添加的 `EUnityNativeCallback`。
 
