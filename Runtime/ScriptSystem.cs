@@ -22,7 +22,6 @@ namespace UniScript
         private static LinkedList<GameScript>[] _lifeCycles;
         private static Dictionary<int, List<GameScript>> _scripts;
         private static Dictionary<int, HostSlot> _hostSlots;
-        private static Dictionary<int, int> _hostNativeMasks;
         private static List<GameScript> _bypassAwake;
         private static List<GameScript> _bypassEnable;
         private static List<GameScript> _bypassStart;
@@ -55,7 +54,6 @@ namespace UniScript
                 _lifeCycles[i] = new LinkedList<GameScript>();
             _scripts = new Dictionary<int, List<GameScript>>(64);
             _hostSlots = new Dictionary<int, HostSlot>(64);
-            _hostNativeMasks = new Dictionary<int, int>(16);
             _bypassAwake = new List<GameScript>(16);
             _bypassEnable = new List<GameScript>(16);
             _bypassStart = new List<GameScript>(16);
@@ -127,12 +125,6 @@ namespace UniScript
             {
                 _hostSlots.Clear();
                 _hostSlots = null;
-            }
-
-            if (_hostNativeMasks != null)
-            {
-                _hostNativeMasks.Clear();
-                _hostNativeMasks = null;
             }
 
             _nextHostOrder = 0;
@@ -221,8 +213,7 @@ namespace UniScript
             script.go = go;
             script.transform = go.transform;
             script.IsVaild = true;
-            if (_hostNativeMasks.TryGetValue(instanceID, out int hostMask))
-                script.ApplyHostNativeMask(hostMask);
+            ApplyHostNativeMaskFromSiblings(scripts, script);
 
             Schedule(script, EScriptLifeCycle.OnAwake);
 
@@ -324,7 +315,6 @@ namespace UniScript
                     {
                         _scripts.Remove(instanceID);
                         _hostSlots.Remove(instanceID);
-                        _hostNativeMasks.Remove(instanceID);
                         ScriptListPool.Return(scripts);
                     }
                 }
@@ -352,7 +342,6 @@ namespace UniScript
                 return;
             _scripts.Remove(instanceID);
             _hostSlots.Remove(instanceID);
-            _hostNativeMasks.Remove(instanceID);
             ScriptListPool.Return(list);
         }
 
@@ -386,15 +375,21 @@ namespace UniScript
             EnsureNativeComponent(go, callback);
 
             int instanceID = go.GetInstanceID();
-            _hostNativeMasks.TryGetValue(instanceID, out int hostMask);
-            hostMask |= 1 << (int)callback;
-            _hostNativeMasks[instanceID] = hostMask;
-
             if (!_scripts.TryGetValue(instanceID, out List<GameScript> scripts))
                 return;
 
+            int hostMask = 1 << 31;
             for (int i = 0; i < scripts.Count; i++)
-                scripts[i].ApplyHostNativeMask(hostMask);
+            {
+                if ((scripts[i].nativeMask & (1 << 31)) == 0)
+                    continue;
+                hostMask |= scripts[i].nativeMask & ~(1 << 31);
+                break;
+            }
+
+            hostMask |= 1 << (int)callback;
+            for (int i = 0; i < scripts.Count; i++)
+                scripts[i].nativeMask = hostMask;
         }
 
         public static void AddNativeCallback(GameScript script, EUnityNativeCallback callback)
@@ -409,11 +404,12 @@ namespace UniScript
                 return;
 
             int instanceID = script.go.GetInstanceID();
-            if (_hostNativeMasks.ContainsKey(instanceID))
+            if (_scripts.TryGetValue(instanceID, out List<GameScript> scripts) && HasHostNativeMask(scripts))
                 return;
 
             EnsureNativeComponent(script.go, callback);
-            script.AddNativeCallbackBit(callback, false);
+            script.nativeMask |= 1 << (int)callback;
+            script.nativeMask &= ~(1 << 31);
         }
 
         internal static void CopyNativeCallbacks(GameObject go, List<EUnityNativeCallback> destination)
@@ -422,22 +418,12 @@ namespace UniScript
             if (!go)
                 return;
 
-            int instanceID = go.GetInstanceID();
-            _hostNativeMasks.TryGetValue(instanceID, out int hostMask);
             IReadOnlyList<GameScript> scripts = GetScripts(go);
+            if (scripts == null)
+                return;
 
             foreach (EUnityNativeCallback callback in Enum.GetValues(typeof(EUnityNativeCallback)))
             {
-                int bit = 1 << (int)callback;
-                if ((hostMask & bit) != 0)
-                {
-                    destination.Add(callback);
-                    continue;
-                }
-
-                if (scripts == null)
-                    continue;
-
                 for (int i = 0; i < scripts.Count; i++)
                 {
                     if (!scripts[i].HasNativeCallback(callback))
@@ -445,6 +431,29 @@ namespace UniScript
                     destination.Add(callback);
                     break;
                 }
+            }
+        }
+
+        private static bool HasHostNativeMask(List<GameScript> scripts)
+        {
+            for (int i = 0; i < scripts.Count; i++)
+            {
+                if ((scripts[i].nativeMask & (1 << 31)) != 0)
+                    return true;
+            }
+
+            return false;
+        }
+
+        private static void ApplyHostNativeMaskFromSiblings(List<GameScript> scripts, GameScript script)
+        {
+            for (int i = 0; i < scripts.Count; i++)
+            {
+                GameScript sibling = scripts[i];
+                if (sibling == script || (sibling.nativeMask & (1 << 31)) == 0)
+                    continue;
+                script.nativeMask = sibling.nativeMask;
+                return;
             }
         }
 

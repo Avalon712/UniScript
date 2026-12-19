@@ -155,9 +155,9 @@ protected void Notify()
 
 ## Unity 原生回调
 
-原生回调要主动 `AddNativeCallback`。加在 `GameObject` 上时，这个物体上的全部 `GameScript` 都能收到。加在某个 `GameScript` 上时，只有这个脚本能收到。只要对物体调用过一次 `AddNativeCallback`，就会覆盖之前加在单个脚本上的记录，之后这个物体上的脚本都按物体上的添加结果接收。
+原生回调要主动 `AddNativeCallback`。加在 `GameObject` 上时，这个物体上的全部 `GameScript` 都能收到，并在各脚本的 `nativeMask` 里记下高位。加在某个 `GameScript` 上时，只更新这个脚本的 `nativeMask`，只有这个脚本能收到。只要对物体调用过一次 `AddNativeCallback`，就会覆盖之前加在单个脚本上的记录。之后再挂上的脚本会先看同物体已有脚本的高位，高位已经立上时按物体上的添加结果接收。
 
-`OnApplicationFocus` 和 `OnApplicationQuit` 仍由调度器订阅 Unity 事件，但只有 `_nativeMask` 里记了对应回调的脚本才会收到。这两个不挂组件。
+`OnApplicationFocus` 和 `OnApplicationQuit` 仍由调度器订阅 Unity 事件，但只有 `nativeMask` 里记了对应回调的脚本才会收到。这两个不挂组件。
 
 已经加过的组件不会重复挂。
 

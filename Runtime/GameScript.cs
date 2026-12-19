@@ -20,7 +20,7 @@ namespace UniScript
         /// 最高位为 1 表示原生回调按物体添加，物体上的脚本都接收。为 0 表示只加在当前脚本上。
         /// 其余位按 <see cref="EUnityNativeCallback"/> 的取值记录是否接收，最低位是 OnAnimatorMove。
         /// </summary>
-        private int _nativeMask;
+        internal int nativeMask;
 
         /// <summary>物体第一次挂上脚本时的先后。同一物体上的脚本相同。</summary>
         internal int hostOrder;
@@ -99,7 +99,7 @@ namespace UniScript
         {
             IsVaild = false;
             _mask = byte.MaxValue;
-            _nativeMask = 0;
+            nativeMask = 0;
             _enabled = true;
             go = null;
             transform = null;
@@ -259,21 +259,7 @@ namespace UniScript
 
         internal bool HasNativeCallback(EUnityNativeCallback callback)
         {
-            return (_nativeMask & (1 << (int)callback)) != 0;
-        }
-
-        internal void AddNativeCallbackBit(EUnityNativeCallback callback, bool host)
-        {
-            _nativeMask |= 1 << (int)callback;
-            if (host)
-                _nativeMask |= 1 << 31;
-            else
-                _nativeMask &= ~(1 << 31);
-        }
-
-        internal void ApplyHostNativeMask(int hostMask)
-        {
-            _nativeMask = (1 << 31) | (hostMask & ~(1 << 31));
+            return (nativeMask & (1 << (int)callback)) != 0;
         }
 
         public T GetScript<T>() where T : GameScript
