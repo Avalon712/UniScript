@@ -5,12 +5,15 @@ using UnityEngine;
 namespace UniScript.Editor
 {
     /// <summary>
-    /// 查看最近 1000 帧里 ScriptSystem 各阶段、各脚本的耗时和托管分配。
+    /// 查看已记录帧里 ScriptSystem 各阶段、各脚本的耗时和托管分配。
     /// </summary>
     public sealed class ScriptSystemProfilerWindow : EditorWindow
     {
         private const float DefaultReferenceMs = 8f;
         private const float ChartHeight = 140f;
+        private const int MinVisibleFrames = 50;
+        private const int MaxVisibleFrames = 1000;
+        private const int DefaultVisibleFrames = 120;
         private const string DefineSymbol = "SCRIPT_ENABLE_PROFILER";
 
         private static readonly Color ScriptBarBelow = new(0.25f, 0.55f, 0.95f, 1f);
@@ -25,16 +28,25 @@ namespace UniScript.Editor
         private readonly HashSet<int> _expandedPhases = new();
         private readonly List<ScriptSystemScriptSample> _sortedScripts = new();
         private float _referenceMs = DefaultReferenceMs;
-        private int _selectedIndex = -1;
+        private int _visibleFrames = DefaultVisibleFrames;
+        private int _recordFrames = ScriptSystemProfiler.DefaultCapacity;
+        private int _selectedFrameCount = -1;
         private bool _followLatest = true;
         private bool _sortByElapsed;
         private Vector2 _detailScroll;
         private bool _registered;
+        private GUIContent _playContent;
+        private GUIContent _pauseContent;
+        private GUIContent _stepContent;
 
         private void OnEnable()
         {
             titleContent = new GUIContent("Profiler");
-            minSize = new Vector2(720f, 420f);
+            minSize = new Vector2(860f, 420f);
+            _playContent = EditorGUIUtility.IconContent("PlayButton");
+            _pauseContent = EditorGUIUtility.IconContent("PauseButton");
+            _stepContent = EditorGUIUtility.IconContent("StepButton");
+            _profiler.SetCapacity(_recordFrames);
             EditorApplication.playModeStateChanged += OnPlayModeStateChanged;
             EditorApplication.update += Repaint;
             TryRegister();
@@ -52,7 +64,7 @@ namespace UniScript.Editor
             if (state == PlayModeStateChange.EnteredPlayMode)
             {
                 _profiler.Clear();
-                _selectedIndex = -1;
+                _selectedFrameCount = -1;
                 _followLatest = true;
                 _expandedPhases.Clear();
                 TryRegister();
@@ -61,7 +73,7 @@ namespace UniScript.Editor
             {
                 Unregister();
                 _profiler.Clear();
-                _selectedIndex = -1;
+                _selectedFrameCount = -1;
             }
 
             Repaint();
@@ -100,13 +112,57 @@ namespace UniScript.Editor
         {
             EditorGUILayout.BeginHorizontal(EditorStyles.toolbar);
             GUILayout.Label("Reference", GUILayout.Width(68f));
-            _referenceMs = EditorGUILayout.FloatField(_referenceMs, GUILayout.Width(56f));
+            _referenceMs = EditorGUILayout.FloatField(_referenceMs, GUILayout.Width(48f));
             if (_referenceMs < 0.01f)
                 _referenceMs = 0.01f;
-            GUILayout.Label("ms", GUILayout.Width(24f));
+            GUILayout.Label("ms", GUILayout.Width(22f));
+
+            GUILayout.Label("Visible", GUILayout.Width(46f));
+            int visibleMax = MaxVisibleFrames;
+            if (visibleMax > _profiler.Capacity)
+                visibleMax = _profiler.Capacity;
+            if (visibleMax < MinVisibleFrames)
+                visibleMax = MinVisibleFrames;
+            _visibleFrames = EditorGUILayout.IntSlider(_visibleFrames, MinVisibleFrames, visibleMax, GUILayout.Width(160f));
+
+            GUILayout.Label("Record", GUILayout.Width(46f));
+            int record = EditorGUILayout.IntField(_recordFrames, GUILayout.Width(52f));
+            if (record != _recordFrames)
+            {
+                _recordFrames = record;
+                _profiler.SetCapacity(_recordFrames);
+                _recordFrames = _profiler.Capacity;
+            }
+
             GUILayout.FlexibleSpace();
+            DrawPlayControls();
+            GUILayout.FlexibleSpace();
+            if (GUILayout.Button("Clear", EditorStyles.toolbarButton, GUILayout.Width(48f)))
+                ClearFrames();
             _sortByElapsed = GUILayout.Toolbar(_sortByElapsed ? 1 : 0, new[] { "Call Order", "Elapsed Time" }, EditorStyles.toolbarButton, GUILayout.Width(200f)) == 1;
             EditorGUILayout.EndHorizontal();
+        }
+
+        private void ClearFrames()
+        {
+            _profiler.Clear();
+            _selectedFrameCount = -1;
+            _followLatest = true;
+            _expandedPhases.Clear();
+            _detailScroll = Vector2.zero;
+        }
+
+        private void DrawPlayControls()
+        {
+            bool paused = EditorApplication.isPaused;
+            if (GUILayout.Toggle(!paused, _playContent, EditorStyles.toolbarButton, GUILayout.Width(32f)) && paused)
+                EditorApplication.isPaused = false;
+
+            if (GUILayout.Toggle(paused, _pauseContent, EditorStyles.toolbarButton, GUILayout.Width(32f)) && !paused)
+                EditorApplication.isPaused = true;
+
+            if (GUILayout.Button(_stepContent, EditorStyles.toolbarButton, GUILayout.Width(32f)))
+                EditorApplication.Step();
         }
 
         private void DrawStats()
@@ -139,7 +195,7 @@ namespace UniScript.Editor
             DrawColoredStat("Max", _profiler.Count == 0 ? "-" : max.ToString("0.000") + " ms", MaxColor);
             DrawColoredStat("Min", _profiler.Count == 0 ? "-" : min.ToString("0.000") + " ms", MinColor);
             EditorGUILayout.EndHorizontal();
-            EditorGUILayout.LabelField("Frames " + _profiler.Count + " / " + ScriptSystemProfiler.Capacity, EditorStyles.miniLabel);
+            EditorGUILayout.LabelField("Frames " + _profiler.Count + " / " + _profiler.Capacity, EditorStyles.miniLabel);
         }
 
         private void DrawChart()
@@ -151,10 +207,14 @@ namespace UniScript.Editor
             if (_profiler.Count == 0)
                 return;
 
+            int first;
+            int visible;
+            GetVisibleRange(out first, out visible);
+
             double peak = _referenceMs;
-            for (int i = 0; i < _profiler.Count; i++)
+            for (int i = 0; i < visible; i++)
             {
-                ScriptSystemFrameSample frame = _profiler.GetFrame(i);
+                ScriptSystemFrameSample frame = _profiler.GetFrame(first + i);
                 if (frame.ElapsedMs > peak)
                     peak = frame.ElapsedMs;
                 double deltaMs = frame.DeltaTime * 1000.0;
@@ -162,13 +222,14 @@ namespace UniScript.Editor
                     peak = deltaMs;
             }
 
-            float slot = chart.width / _profiler.Count;
+            float slot = chart.width / visible;
             int selected = SelectedIndex();
-            for (int i = 0; i < _profiler.Count; i++)
+            for (int i = 0; i < visible; i++)
             {
-                ScriptSystemFrameSample frame = _profiler.GetFrame(i);
+                int frameIndex = first + i;
+                ScriptSystemFrameSample frame = _profiler.GetFrame(frameIndex);
                 float x = chart.x + i * slot;
-                if (i == selected && Event.current.type == EventType.Repaint)
+                if (frameIndex == selected && Event.current.type == EventType.Repaint)
                     EditorGUI.DrawRect(new Rect(x, chart.y, Mathf.Max(1f, slot), chart.height), SelectedFrame);
 
                 float gap = Mathf.Max(1f, slot * 0.08f);
@@ -183,13 +244,32 @@ namespace UniScript.Editor
 
             if (Event.current.type == EventType.MouseDown && chart.Contains(Event.current.mousePosition))
             {
-                int index = Mathf.Clamp((int)((Event.current.mousePosition.x - chart.x) / slot), 0, _profiler.Count - 1);
-                _selectedIndex = index;
-                _followLatest = index == _profiler.Count - 1;
+                int offset = Mathf.Clamp((int)((Event.current.mousePosition.x - chart.x) / slot), 0, visible - 1);
+                ScriptSystemFrameSample frame = _profiler.GetFrame(first + offset);
+                _selectedFrameCount = frame.FrameCount;
+                _followLatest = first + offset == _profiler.Count - 1;
                 _expandedPhases.Clear();
                 Event.current.Use();
                 Repaint();
             }
+        }
+
+        private void GetVisibleRange(out int first, out int visible)
+        {
+            visible = _visibleFrames;
+            if (visible > _profiler.Count)
+                visible = _profiler.Count;
+            if (visible < 1)
+                visible = 1;
+
+            first = _profiler.Count - visible;
+            int selected = SelectedIndex();
+            if (!_followLatest && selected >= 0 && selected < first)
+                first = selected;
+            if (first < 0)
+                first = 0;
+            if (first + visible > _profiler.Count)
+                first = _profiler.Count - visible;
         }
 
         private void DrawSelectedFrame()
@@ -270,9 +350,16 @@ namespace UniScript.Editor
         {
             if (_profiler.Count == 0)
                 return -1;
-            if (_followLatest || _selectedIndex < 0 || _selectedIndex >= _profiler.Count)
+            if (_followLatest || _selectedFrameCount < 0)
                 return _profiler.Count - 1;
-            return _selectedIndex;
+
+            int index = _profiler.IndexOf(_selectedFrameCount);
+            if (index >= 0)
+                return index;
+
+            _followLatest = true;
+            _selectedFrameCount = -1;
+            return _profiler.Count - 1;
         }
 
         private void TryRegister()
