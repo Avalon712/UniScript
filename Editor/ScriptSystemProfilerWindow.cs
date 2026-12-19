@@ -41,6 +41,9 @@ namespace UniScript.Editor
         private GUIContent _stepContent;
         private Rect _referenceField;
         private Rect _recordField;
+        private bool _resumePlayPending;
+        private bool _pausePlayPending;
+        private bool _stepPending;
 
         private void OnEnable()
         {
@@ -51,15 +54,38 @@ namespace UniScript.Editor
             _stepContent = EditorGUIUtility.IconContent("StepButton");
             _profiler.SetCapacity(_recordFrames);
             EditorApplication.playModeStateChanged += OnPlayModeStateChanged;
-            EditorApplication.update += Repaint;
+            EditorApplication.update += OnEditorUpdate;
             TryRegister();
         }
 
         private void OnDisable()
         {
             EditorApplication.playModeStateChanged -= OnPlayModeStateChanged;
-            EditorApplication.update -= Repaint;
+            EditorApplication.update -= OnEditorUpdate;
             Unregister();
+        }
+
+        private void OnEditorUpdate()
+        {
+            if (_resumePlayPending)
+            {
+                _resumePlayPending = false;
+                _pausePlayPending = false;
+                EditorApplication.isPaused = false;
+            }
+            else if (_pausePlayPending)
+            {
+                _pausePlayPending = false;
+                EditorApplication.isPaused = true;
+            }
+
+            if (_stepPending)
+            {
+                _stepPending = false;
+                EditorApplication.Step();
+            }
+
+            Repaint();
         }
 
         private void OnPlayModeStateChanged(PlayModeStateChange state)
@@ -181,13 +207,13 @@ namespace UniScript.Editor
         {
             bool paused = EditorApplication.isPaused;
             if (GUILayout.Toggle(!paused, _playContent, EditorStyles.toolbarButton, GUILayout.Width(32f)) && paused)
-                EditorApplication.isPaused = false;
+                _resumePlayPending = true;
 
             if (GUILayout.Toggle(paused, _pauseContent, EditorStyles.toolbarButton, GUILayout.Width(32f)) && !paused)
-                EditorApplication.isPaused = true;
+                _pausePlayPending = true;
 
             if (GUILayout.Button(_stepContent, EditorStyles.toolbarButton, GUILayout.Width(32f)))
-                EditorApplication.Step();
+                _stepPending = true;
         }
 
         private void DrawStats()
