@@ -25,9 +25,9 @@
 
 | 菜单 | 什么时候用 |
 | --- | --- |
-| **Script System** | Play 时列出物体、调用顺序，以及 8 条回调队列里的脚本 |
-| **Script Inspector** | Play 时查看 Hierarchy 里当前选中物体上的脚本 |
-| **Script System Profiler** | Play 时查看最近 1000 帧的耗时、`deltaTime` 和托管分配 |
+| **Debuger** | Play 时列出物体、调用顺序，以及 8 条回调队列里的脚本 |
+| **Inspector** | Play 时查看 Hierarchy 里当前选中物体上的脚本 |
+| **Profiler** | Play 时查看最近 1000 帧的耗时、`deltaTime` 和托管分配 |
 
 `GameScript` 不是组件，不会出现在 Unity 默认 Inspector 里。运行时查看字段用上面两个窗口。
 
@@ -166,7 +166,7 @@ go.AddNativeCallback(EUnityNativeCallback.OnTriggerEnter);
 
 `OnAnimatorMove`、`OnAnimatorIK` 要求物体上有 `Animator`，触发器和碰撞回调要求有 `Collider`。缺少组件时不会添加，并输出警告。然后重写同名虚方法，例如 `OnAnimatorMove()`、`OnAnimatorIK(int layerIndex)`、`OnTriggerEnter(Collider other)`、`OnCollisionEnter(Collision collision)`。
 
-桥接组件设置了 `HideFlags.HideInInspector`，Inspector 里看不到它。Script System 窗口的 Order 页会列出这个物体上已添加的 `EUnityNativeCallback`。
+桥接组件设置了 `HideFlags.HideInInspector`，Inspector 里看不到它。Debuger 窗口的 Order 页会列出这个物体上已添加的 `EUnityNativeCallback`。
 
 脚本要已经走过 `OnAwake`、`OnEnable`、`OnStart`，并且 `Enabled` 为真，才会收到这些回调。
 
@@ -174,7 +174,7 @@ go.AddNativeCallback(EUnityNativeCallback.OnTriggerEnter);
 
 ## 性能统计
 
-菜单 **UniScript / Script System Profiler** 只在 Play 时采集。项目需要定义 `SCRIPT_ENABLE_PROFILER`。没有这个宏时，窗口不必进入 Play 也会提示，并提供按钮把它写进当前 Build Target 的 Player Settings。没有这个宏时，采样和注册不会进入编译结果。
+菜单 **UniScript / Profiler** 只在 Play 时采集。项目需要定义 `SCRIPT_ENABLE_PROFILER`。没有这个宏时，窗口不必进入 Play 也会提示，并提供按钮把它写进当前 Build Target 的 Player Settings。没有这个宏时，采样和注册不会进入编译结果。
 
 窗口只保留最近 1000 帧。每帧记录 `ScriptSystem` 耗时和该帧 `deltaTime`。顶部柱状图并排画出这两项，并显示耗时占 `deltaTime` 的比例。参考时间默认 8ms。选中一帧后，下面按本帧回调顺序列出各阶段，展开后可以看到每个脚本的耗时，以及这次回调在当前线程上的托管分配。
 

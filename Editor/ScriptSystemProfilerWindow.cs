@@ -33,7 +33,7 @@ namespace UniScript.Editor
 
         private void OnEnable()
         {
-            titleContent = new GUIContent("Script System Profiler");
+            titleContent = new GUIContent("Profiler");
             minSize = new Vector2(720f, 420f);
             EditorApplication.playModeStateChanged += OnPlayModeStateChanged;
             EditorApplication.update += Repaint;
@@ -90,10 +90,10 @@ namespace UniScript.Editor
             DrawSelectedFrame();
         }
 
-        [MenuItem("UniScript/Script System Profiler")]
+        [MenuItem("UniScript/Profiler")]
         private static void Open()
         {
-            GetWindow<ScriptSystemProfilerWindow>("Script System Profiler");
+            GetWindow<ScriptSystemProfilerWindow>("Profiler");
         }
 
         private void DrawToolbar()

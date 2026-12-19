@@ -48,7 +48,7 @@ namespace UniScript.Editor
 
         private void OnEnable()
         {
-            titleContent = new GUIContent("Script System");
+            titleContent = new GUIContent("Debuger");
             minSize = new Vector2(MinLeftWidth + MinRightWidth + SplitterWidth, 320f);
             EditorApplication.update += OnEditorUpdate;
             EditorApplication.playModeStateChanged += OnPlayModeStateChanged;
@@ -102,10 +102,10 @@ namespace UniScript.Editor
             GUILayout.EndArea();
         }
 
-        [MenuItem("UniScript/Script System")]
+        [MenuItem("UniScript/Debuger")]
         private static void Open()
         {
-            GetWindow<ScriptSystemWindow>("Script System");
+            GetWindow<ScriptSystemWindow>("Debuger");
         }
 
         private void OnPlayModeStateChanged(PlayModeStateChange state)

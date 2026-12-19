@@ -52,7 +52,7 @@ namespace UniScript.Editor
 
         private void OnEnable()
         {
-            titleContent = new GUIContent("GameScript Inspector");
+            titleContent = new GUIContent("Inspector");
             minSize = new Vector2(360f, 240f);
             EditorApplication.update += OnEditorUpdate;
             EditorApplication.playModeStateChanged += OnPlayModeStateChanged;
@@ -152,10 +152,10 @@ namespace UniScript.Editor
             return previous;
         }
 
-        [MenuItem("UniScript/Script Inspector")]
+        [MenuItem("UniScript/Inspector")]
         private static void Open()
         {
-            GetWindow<ScriptSystemInspector>("GameScript Inspector");
+            GetWindow<ScriptSystemInspector>("Inspector");
         }
 
         private void OnPlayModeStateChanged(PlayModeStateChange state)
