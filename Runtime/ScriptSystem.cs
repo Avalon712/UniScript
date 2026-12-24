@@ -507,6 +507,16 @@ namespace UniScript
             InvokeOn(go, EUnityNativeCallback.OnCollisionExit, 0, null, collision);
         }
 
+        internal static void InvokeTransformParentChanged(GameObject go)
+        {
+            InvokeOn(go, EUnityNativeCallback.OnTransformParentChanged, 0, null, null);
+        }
+
+        internal static void InvokeTransformChildrenChanged(GameObject go)
+        {
+            InvokeOn(go, EUnityNativeCallback.OnTransformChildrenChanged, 0, null, null);
+        }
+
         private static void HookApplication()
         {
             if (_applicationHooked)
@@ -559,6 +569,8 @@ namespace UniScript
                     return false;
                 case EUnityNativeCallback.OnApplicationFocus:
                 case EUnityNativeCallback.OnApplicationQuit:
+                case EUnityNativeCallback.OnTransformParentChanged:
+                case EUnityNativeCallback.OnTransformChildrenChanged:
                     return true;
                 default:
                     return false;
@@ -585,6 +597,10 @@ namespace UniScript
                     return typeof(CollisionStayCallback);
                 case EUnityNativeCallback.OnCollisionExit:
                     return typeof(CollisionExitCallback);
+                case EUnityNativeCallback.OnTransformParentChanged:
+                    return typeof(TransformParentChangedCallback);
+                case EUnityNativeCallback.OnTransformChildrenChanged:
+                    return typeof(TransformChildrenChangedCallback);
                 default:
                     return null;
             }
@@ -652,6 +668,12 @@ namespace UniScript
                 case EUnityNativeCallback.OnCollisionExit:
                     script.OnCollisionExit(collision);
                     break;
+                case EUnityNativeCallback.OnTransformParentChanged:
+                    script.OnTransformParentChanged();
+                    break;
+                case EUnityNativeCallback.OnTransformChildrenChanged:
+                    script.OnTransformChildrenChanged();
+                    break;
             }
         }
 
@@ -679,6 +701,10 @@ namespace UniScript
                     return "OnApplicationFocus";
                 case EUnityNativeCallback.OnApplicationQuit:
                     return "OnApplicationQuit";
+                case EUnityNativeCallback.OnTransformParentChanged:
+                    return "OnTransformParentChanged";
+                case EUnityNativeCallback.OnTransformChildrenChanged:
+                    return "OnTransformChildrenChanged";
                 default:
                     return callback.ToString();
             }

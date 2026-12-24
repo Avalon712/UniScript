@@ -159,6 +159,8 @@ protected void Notify()
 
 `OnApplicationFocus` 和 `OnApplicationQuit` 仍由调度器订阅 Unity 事件，但只有 `nativeMask` 里记了对应回调的脚本才会收到。这两个不挂组件。
 
+`OnTransformParentChanged` 在物体的直接或间接父级变化时触发。`OnTransformChildrenChanged` 在物体的子物体列表变化时触发。这两个会挂隐藏组件，不要求额外组件。
+
 已经加过的组件不会重复挂。
 
 ```csharp
@@ -166,7 +168,7 @@ go.AddNativeCallback(EUnityNativeCallback.OnAnimatorMove);
 spinner.AddNativeCallback(EUnityNativeCallback.OnApplicationFocus);
 ```
 
-`OnAnimatorMove`、`OnAnimatorIK` 要求物体上有 `Animator`，触发器和碰撞回调要求有 `Collider`。缺少组件时不会添加，并输出警告。然后重写同名虚方法，例如 `OnAnimatorMove()`、`OnAnimatorIK(int layerIndex)`、`OnTriggerEnter(Collider other)`、`OnCollisionEnter(Collision collision)`、`OnApplicationFocus(bool hasFocus)`、`OnApplicationQuit()`。
+`OnAnimatorMove`、`OnAnimatorIK` 要求物体上有 `Animator`，触发器和碰撞回调要求有 `Collider`。缺少组件时不会添加，并输出警告。然后重写同名虚方法，例如 `OnAnimatorMove()`、`OnAnimatorIK(int layerIndex)`、`OnTriggerEnter(Collider other)`、`OnCollisionEnter(Collision collision)`、`OnApplicationFocus(bool hasFocus)`、`OnApplicationQuit()`、`OnTransformParentChanged()`、`OnTransformChildrenChanged()`。
 
 桥接组件设置了 `HideFlags.HideInInspector`，Inspector 里看不到它。Debuger 窗口的 Order 页会列出这个物体上已添加的 `EUnityNativeCallback`。
 

@@ -181,6 +181,14 @@ namespace UniScript
         {
         }
 
+        protected internal virtual void OnTransformParentChanged()
+        {
+        }
+
+        protected internal virtual void OnTransformChildrenChanged()
+        {
+        }
+
         /// <summary>
         /// 对象被创建时立即调用（不受 GameObject 的状态以及脚本的 Enable 影响）。
         /// </summary>

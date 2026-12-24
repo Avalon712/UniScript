@@ -11,6 +11,8 @@ namespace UniScript
         OnCollisionStay,
         OnCollisionExit,
         OnApplicationFocus,
-        OnApplicationQuit
+        OnApplicationQuit,
+        OnTransformParentChanged,
+        OnTransformChildrenChanged
     }
 }
