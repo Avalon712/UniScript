@@ -558,6 +558,7 @@ namespace UniScript.Editor
 
         /// <summary>
         /// Unity 会序列化 public 字段，以及带 SerializeField 的非 public 字段。
+        /// 字段类型可以是基元、枚举、字符串、UnityEngine.Object、Unity 内置类型，以及带 Serializable 的自定义类型。
         /// static、const、readonly、NonSerialized、HideInInspector 不显示。
         /// 带自定义绘制特性的字段和属性会显示。
         /// 自动属性如果本身会显示，就不再重复显示它的后备字段。
@@ -609,6 +610,8 @@ namespace UniScript.Editor
                 return true;
             if (typeof(Object).IsAssignableFrom(type))
                 return true;
+            if (IsUnityBuiltInSerializedType(type))
+                return true;
 
             if (type.IsArray)
             {
@@ -635,6 +638,21 @@ namespace UniScript.Editor
                 return false;
 
             return true;
+        }
+
+        /// <summary>
+        /// Vector3、Color、AnimationCurve 等 Unity 内置类型由引擎序列化。
+        /// 反射里它们没有 Serializable，但 Inspector 仍应显示。
+        /// </summary>
+        private static bool IsUnityBuiltInSerializedType(Type type)
+        {
+            return type == typeof(Vector2) || type == typeof(Vector3) || type == typeof(Vector4)
+                || type == typeof(Vector2Int) || type == typeof(Vector3Int)
+                || type == typeof(Quaternion) || type == typeof(Color) || type == typeof(Color32)
+                || type == typeof(Rect) || type == typeof(RectInt)
+                || type == typeof(Bounds) || type == typeof(BoundsInt)
+                || type == typeof(LayerMask) || type == typeof(Matrix4x4)
+                || type == typeof(AnimationCurve) || type == typeof(Gradient);
         }
 
         private static FieldDrawInfo[] GetFields(Type type)
